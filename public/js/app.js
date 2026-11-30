@@ -28,7 +28,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-3';
+export const APP_VERSION = '2026.11.30-4';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -539,6 +539,7 @@ async function runOCR(mode = 'all') {
         chosen: chosen[start + l].text,
         final: lineChoice[start + l].text,
         strokes: lines[start + l].length,
+        ink: lines[start + l],
       }));
     });
     // 読み取ったままの文字（直したときに、どの読み間違いだったかを覚えるため）
@@ -847,6 +848,32 @@ function showOcrDetail(key) {
     out.push(dictSettings.rawOcr ? '設定: 補正を使わない（Google の結果をそのまま使う）' : '設定: 補正を使う' + (dictSettings.kanaConvert ? '・ひらがなを漢字に変換する' : ''));
   }
   $('ocrDetailText').textContent = out.join('\n');
+  // 行ごとに、文字認識に送った手書きを絵で見せる（最後の字まで送れているかを確かめるため）
+  const box = $('ocrDetailInk');
+  box.replaceChildren();
+  (detail || []).forEach((d, i) => {
+    if (!d.ink?.length) return;
+    const pts = d.ink.flat();
+    const minX = Math.min(...pts.map((q) => q.x));
+    const minY = Math.min(...pts.map((q) => q.y));
+    const w = Math.max(...pts.map((q) => q.x)) - minX || 1;
+    const h = Math.max(...pts.map((q) => q.y)) - minY || 1;
+    const pad = Math.max(w, h) * 0.05;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svgEl = document.createElementNS(NS, 'svg');
+    svgEl.setAttribute('viewBox', `${minX - pad} ${minY - pad} ${w + pad * 2} ${h + pad * 2}`);
+    svgEl.setAttribute('class', 'ocr-ink');
+    const sw = Math.max(w, h) / 120;
+    d.ink.forEach((stroke, si) => {
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', stroke.map((q, j) => `${j ? 'L' : 'M'}${q.x.toFixed(1)} ${q.y.toFixed(1)}`).join(' '));
+      path.setAttribute('stroke-width', String(sw));
+      // 書いた順に色を変える（最初が青、最後が赤）
+      path.setAttribute('stroke', `hsl(${Math.round(220 - (si / Math.max(1, d.ink.length - 1)) * 220)} 70% 45%)`);
+      svgEl.append(path);
+    });
+    box.append(el('div', { class: 'ocr-ink-label' }, `${i + 1}行目に送った手書き（線 ${d.ink.length} 本・書いた順に 青 → 赤）`), svgEl);
+  });
   $('ocrDetailDialog').showModal();
 }
 

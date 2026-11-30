@@ -689,7 +689,8 @@ export class Canvas extends EventTarget {
         for (const ev of events.length ? events : [e]) {
           const q = this.toWorld(this.screenPoint(ev));
           const last = a.stroke.points[a.stroke.points.length - 1];
-          if (dist(last, q) * this.view.k >= 1) a.stroke.points.push({ x: q.x, y: q.y, t: ev.timeStamp || performance.now() });
+          // 時刻は必ず増えるようにする（書き順を時刻で判断する文字認識が混乱しないように）
+          if (dist(last, q) * this.view.k >= 1) a.stroke.points.push({ x: q.x, y: q.y, t: Math.max(last.t + 1, eventTime(ev)) });
         }
         this.updateLiveStroke(a.stroke);
         break;
@@ -793,7 +794,9 @@ export class Canvas extends EventTarget {
     if (a.pid !== e.pointerId) return;
     this.action = null;
     this.guides = [];
-    if (cancelled) {
+    // 書いている途中で「中断」の合図が来ても（ペンを離した瞬間に手のひら判定などで来ることがある）、
+    // その線は捨てずに残す。画面に見えている線が整形に使われないのを防ぐため
+    if (cancelled && a.type !== 'ink') {
       this.requestRender();
       return;
     }
@@ -804,9 +807,9 @@ export class Canvas extends EventTarget {
       case 'ink': {
         // ペンを離した位置も線に含める（最後の画が短くならないように）
         const lastPt = a.stroke.points[a.stroke.points.length - 1];
-        // ただし、離した位置が大きく飛んでいる端末もあるので、近いときだけ
+        // ただし、離した位置が大きく飛んでいる（字1つ分以上）ときは含めない
         const gapPx = dist(lastPt, w) * this.view.k;
-        if (gapPx >= 0.5 && gapPx <= 12) a.stroke.points.push({ x: w.x, y: w.y, t: e.timeStamp || performance.now() });
+        if (!cancelled && gapPx >= 0.5 && gapPx <= 60) a.stroke.points.push({ x: w.x, y: w.y, t: Math.max(lastPt.t + 1, eventTime(e)) });
         if (a.stroke.points.length === 1) {
           const q = a.stroke.points[0];
           a.stroke.points.push({ x: q.x + 0.5, y: q.y + 0.5, t: q.t + 1 });
@@ -991,7 +994,7 @@ export class Canvas extends EventTarget {
 
   startInk(e, w, kind) {
     // t は書いた時刻（ミリ秒）。線の順番と間隔は文字認識の手がかりになる
-    const stroke = { points: [{ x: w.x, y: w.y, t: performance.now() }], k: this.view.k, width: (kind === 'text' ? 2.2 : 2.6) / this.view.k, kind };
+    const stroke = { points: [{ x: w.x, y: w.y, t: eventTime(e) }], k: this.view.k, width: (kind === 'text' ? 2.2 : 2.6) / this.view.k, kind };
     this.action = { type: 'ink', pid: e.pointerId, ptype: e.pointerType, stroke, t0: performance.now(), sx: 0, sy: 0, moved: true };
     this.liveStroke = svg('path', { class: `ink ink-${kind}`, 'stroke-width': stroke.width });
     this.inkG.append(this.liveStroke);
@@ -1521,6 +1524,12 @@ function inkPath(pts) {
   }
   const last = pts[pts.length - 1];
   return `${d} L${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+}
+
+/** イベントの起きた時刻（performance.now() と同じ基準のミリ秒） */
+function eventTime(e) {
+  const t = e?.timeStamp;
+  return typeof t === 'number' && t > 0 && t <= performance.now() + 1000 ? t : performance.now();
 }
 
 function pointInPolygon(p, poly) {
