@@ -11,7 +11,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { BoardStore } from './store.js';
-import { normalizeItems, recognizeHandwriting } from './handwriting.js';
+import { convertKana, normalizeItems, recognizeHandwriting } from './handwriting.js';
 import { boardSummary, isValidId } from '../public/shared/ops.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,7 +33,7 @@ const MIME = {
 
 const STATIC_ROOTS = [{ prefix: '/', dir: path.join(ROOT, 'public') }];
 
-export async function createServer({ dataDir = DATA_DIR, token = TOKEN, recognize = recognizeHandwriting } = {}) {
+export async function createServer({ dataDir = DATA_DIR, token = TOKEN, recognize = recognizeHandwriting, convert = convertKana } = {}) {
   const store = new BoardStore(dataDir);
   await store.load();
 
@@ -93,6 +93,15 @@ export async function createServer({ dataDir = DATA_DIR, token = TOKEN, recogniz
       } catch (err) {
         console.warn('[recognize] 手書き認識サービスに接続できませんでした:', err.message);
         return sendJson(res, 502, { error: 'recognition service unavailable' });
+      }
+    }
+    if (url.pathname === '/api/convert' && req.method === 'POST') {
+      const body = await readJson(req, 64 * 1024);
+      try {
+        return sendJson(res, 200, { candidates: await convert(body?.text) });
+      } catch (err) {
+        console.warn('[convert] 変換サービスに接続できませんでした:', err.message);
+        return sendJson(res, 502, { error: 'conversion service unavailable' });
       }
     }
     return sendJson(res, 404, { error: 'not found' });

@@ -180,3 +180,18 @@ test('ボードの合成: 順番によらず同じ結果で、新しい方が残
   assert.equal(hasNewer(b, ab), false);
   assert.equal(hasNewer(ab, ab), false);
 });
+
+test('ひらがな→漢字の変換の中継', async () => {
+  const { parseConversion } = await import('../public/js/handwriting.js');
+  const json = ['SUCCESS', [['にゅうりょく', ['入力', '乳緑', 'にゅう'], [], { matched_length: [6, 6, 3] }]]];
+  assert.deepEqual(parseConversion(json, 'にゅうりょく'), ['入力', '乳緑']);
+  assert.deepEqual(parseConversion(['FAILED'], 'あ'), []);
+  const app = await start({ convert: async (t) => (t === 'ほぞん' ? ['保存', '補損'] : []) });
+  try {
+    const res = await fetch(`http://127.0.0.1:${app.port}/api/convert`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'ほぞん' }) });
+    assert.deepEqual(await res.json(), { candidates: ['保存', '補損'] });
+  } finally {
+    await app.close();
+    await rm(app.dir, { recursive: true, force: true });
+  }
+});

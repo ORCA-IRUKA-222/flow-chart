@@ -81,7 +81,7 @@ export function fixLookalikes(text) {
  * @param corrections  前に直した内容 { 認識結果: 直した文字 }
  * @returns { text, candidates }  candidates は選んだものを先頭にした、重複のない一覧
  */
-export function chooseCandidate(cands, { vocab = new Set(), corrections = {} } = {}) {
+export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, naturalness = null } = {}) {
   const list = [];
   for (const c of cands || []) {
     if (!c) continue;
@@ -93,11 +93,18 @@ export function chooseCandidate(cands, { vocab = new Set(), corrections = {} } =
     const fixed = corrections[c];
     if (fixed) return { text: fixed, candidates: [fixed, ...list.filter((x) => x !== fixed)] };
   }
+  // 日本語として自然な候補（辞書の言葉にきれいに区切れるもの）を優先する。長さの違いで不公平にならないよう1字あたりで比べる
+  // 字数が違う候補どうしは比べない（何文字書いたかは文字認識の判断を信じる）
+  const len0 = [...list[0]].length;
+  const sameLen = list.map((c) => [...c].length === len0);
+  const nat = naturalness ? list.map((c, i) => (sameLen[i] ? naturalness(c) / Math.max(1, len0) : null)) : null;
+  const bestNat = nat ? Math.min(...nat.filter((v) => v !== null)) : 0;
   // よく使う言葉と一致する候補を優先する（上位の候補ほど優先）
   let best = 0;
   let bestScore = -Infinity;
   list.forEach((c, rank) => {
     let score = -rank * 0.6;
+    if (nat && nat[rank] !== null) score -= (nat[rank] - bestNat) / 700;
     if (vocab.has(c)) score += 5;
     else {
       for (const w of vocab) {

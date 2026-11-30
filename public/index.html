@@ -27,6 +27,7 @@
             <input type="checkbox" id="penSwap" /> ペンのボタンを入れ替える
           </label>
           <span id="appVersion" class="app-version"></span>
+          <button id="dictBtn" class="btn small" title="文字認識の辞書と、ひらがなの変換の設定">辞書</button>
           <button id="penTestBtn" class="btn small" title="ペンのボタンを押したときに、ブラウザに何が届いているかを確認する">ペンのボタンを確認</button>
           <button id="exportBtn" class="btn small" title="このボードを JSON ファイルに保存">書き出し</button>
           <label class="btn small" title="JSON ファイルから新しいボードを作る">
@@ -111,6 +112,24 @@
       <button data-ocr="shapes" role="menuitem"><b>図形だけ整形</b><small>枠と線だけ清書し、文字は手書きのまま</small></button>
       <button data-ocr="text" role="menuitem"><b>文字だけ整形</b><small>文字だけ清書し、図形は手書きのまま</small></button>
     </div>
+
+    <dialog id="dictDialog">
+      <form method="dialog" id="dictForm">
+        <p class="dialog-title">辞書と変換</p>
+        <label class="check-row">
+          <input type="checkbox" id="kanaConvert" />
+          <span><b>ひらがなで書いたら漢字に変換する</b><small>Google 日本語入力の変換を使います（インターネット接続が必要）。変換前のひらがなは「直す」の候補に残ります</small></span>
+        </label>
+        <label class="field" for="userWords">登録した言葉（1行に1つ）</label>
+        <textarea id="userWords" rows="8" placeholder="例:&#10;在庫引当&#10;月次締め&#10;〇〇システム"></textarea>
+        <p class="dialog-note">登録した言葉は、読み取った文字が1字だけ違うときに直したり、候補を選んだりするときに優先します。よく使う日本語の言葉（約7万語）は最初から入っています。</p>
+        <p class="dialog-note"><span id="dictLearned"></span> <button type="button" id="dictClearLearned" class="btn small">消す</button></p>
+        <div class="dialog-actions">
+          <button value="cancel" class="btn" formnovalidate>キャンセル</button>
+          <button value="ok" class="btn primary">保存</button>
+        </div>
+      </form>
+    </dialog>
 
     <div id="popMenu" class="menu" role="menu" hidden></div>
 

@@ -147,3 +147,47 @@ export async function recognizeLines(lines, { lang = 'ja', k = 1, token = '', se
   }
   return { results, candidates, ok: reached };
 }
+
+// ---------- ひらがな → 漢字の変換（Google 日本語入力の変換を使う） ----------
+const IME_ENDPOINT = 'https://inputtools.google.com/request';
+const convertCache = new Map();
+
+/** Google の変換の応答から、入力全体を変換した候補を取り出す */
+export function parseConversion(json, input) {
+  if (!Array.isArray(json) || json[0] !== 'SUCCESS') return [];
+  const entry = json[1]?.[0];
+  const cands = entry?.[1];
+  if (!Array.isArray(cands)) return [];
+  const matched = entry?.[3]?.matched_length;
+  const len = [...input].length;
+  return cands.filter((c, i) => typeof c === 'string' && c && (!Array.isArray(matched) || matched[i] === undefined || matched[i] >= len));
+}
+
+/**
+ * ひらがなを漢字かな交じりに変換した候補（よさそうな順）。変換できなければ空。
+ * 同期サーバーがあればそれを通し、なければ端末から直接問い合わせる。
+ */
+export async function convertKana(kana, { server = null, token = '' } = {}) {
+  if (convertCache.has(kana)) return convertCache.get(kana);
+  let result = [];
+  try {
+    if (server) {
+      const res = await fetch(`${server}/api/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'x-flow-token': token } : {}) },
+        body: JSON.stringify({ text: kana }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) result = (await res.json()).candidates || [];
+    }
+    if (!result.length) {
+      const q = new URLSearchParams({ text: kana, itc: 'ja-t-ja-hira-i0-und', num: '8', cp: '0', cs: '1', ie: 'utf-8', oe: 'utf-8', app: 'flowchart' });
+      const res = await fetch(`${IME_ENDPOINT}?${q}`, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) result = parseConversion(await res.json(), kana);
+    }
+  } catch {
+    result = [];
+  }
+  if (result.length) convertCache.set(kana, result);
+  return result;
+}

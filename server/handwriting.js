@@ -76,3 +76,19 @@ export async function recognizeHandwriting(items, lang = 'ja') {
   }
   return results.map((r) => (r.status === 'fulfilled' ? r.value : []));
 }
+
+// ---------- ひらがな → 漢字の変換（Google 日本語入力の変換を中継） ----------
+const IME_ENDPOINT = process.env.IME_ENDPOINT || 'https://inputtools.google.com/request';
+
+export async function convertKana(text) {
+  if (typeof text !== 'string' || !text || text.length > 100) return [];
+  const q = new URLSearchParams({ text, itc: 'ja-t-ja-hira-i0-und', num: '8', cp: '0', cs: '1', ie: 'utf-8', oe: 'utf-8', app: 'flowchart' });
+  const res = await fetch(`${IME_ENDPOINT}?${q}`, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`conversion service returned ${res.status}`);
+  const json = await res.json();
+  if (!Array.isArray(json) || json[0] !== 'SUCCESS') return [];
+  const entry = json[1]?.[0];
+  const cands = Array.isArray(entry?.[1]) ? entry[1] : [];
+  const matched = entry?.[3]?.matched_length;
+  return cands.filter((c, i) => typeof c === 'string' && c && (!Array.isArray(matched) || matched[i] === undefined || matched[i] >= [...text].length));
+}
