@@ -90,5 +90,6 @@ export async function convertKana(text) {
   const entry = json[1]?.[0];
   const cands = Array.isArray(entry?.[1]) ? entry[1] : [];
   const matched = entry?.[3]?.matched_length;
-  return cands.filter((c, i) => typeof c === 'string' && c && (!Array.isArray(matched) || matched[i] === undefined || matched[i] >= [...text].length));
+  if (!Array.isArray(matched)) return [];
+  return cands.filter((c, i) => typeof c === 'string' && c && matched[i] === [...text].length);
 }

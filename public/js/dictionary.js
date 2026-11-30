@@ -73,11 +73,12 @@ function allowedDistance(len) {
  * @param known         そのまま正しいとみなす言葉の集合（辞書 + よく使う言葉）
  * @param alternatives  文字認識のほかの候補（同じ行）
  */
-export function correctLine(text, words, known = new Set(words), alternatives = [], naturalness = null) {
+export function correctLine(text, words, known = new Set(words), alternatives = [], weakness = null, trusted = new Set()) {
   const t = (text || '').trim();
   if (!t || known.has(t)) return text;
-  // 直した結果が元より日本語として自然でなければ、直さない
-  const better = (fixed) => !naturalness || naturalness(fixed) < naturalness(t);
+  // 直した結果で「辞書に当てはまらない字」がはっきり減るときだけ直す。
+  // 登録した言葉・覚えた言葉に直すときは1つ減れば十分、内蔵の言葉なら2つ以上減ること
+  const better = (fixed, W) => !weakness || weakness(fixed) <= weakness(t) - (trusted.has(W.join('')) ? 1 : 2);
   const chars = [...t];
   const len = chars.length;
   const alts = alternatives.filter((a) => a && a !== t).map((a) => [...a]);
@@ -111,7 +112,7 @@ export function correctLine(text, words, known = new Set(words), alternatives = 
     }
     if (cands.length) {
       const W = pick(cands, 0);
-      if (W && better(W.join(''))) return W.join('');
+      if (W && better(W.join(''), W)) return W.join('');
       return text;
     }
   }
@@ -138,7 +139,7 @@ export function correctLine(text, words, known = new Set(words), alternatives = 
     if (W) {
       const fixed = [...chars];
       fixed.splice(i, W.length, ...W);
-      if (better(fixed.join(''))) return fixed.join('');
+      if (better(fixed.join(''), W)) return fixed.join('');
     }
   }
   return text;
@@ -197,4 +198,39 @@ export function segmentCost(text, costs, maxLen = 12) {
     }
   }
   return best[n];
+}
+
+/**
+ * 辞書の言葉で区切ったとき、「当てはまらない字」がいくつ残るか（0 なら全部が辞書の言葉で説明できる）。
+ * 辞書にない字と、漢字1字だけの言葉（読み間違いでばらばらの字が並んだときにも当てはまる）を数える。
+ * 区切り方は、当てはまらない字が最も少なくなるものを選ぶ（同じならコストの小さいもの）。
+ */
+export function weakChars(text, costs, maxLen = 12) {
+  const chars = [...text];
+  const n = chars.length;
+  const weak = new Array(n + 1).fill(Infinity);
+  const cost = new Array(n + 1).fill(Infinity);
+  weak[0] = 0;
+  cost[0] = 0;
+  const relax = (j, w, c) => {
+    if (w < weak[j] || (w === weak[j] && c < cost[j])) {
+      weak[j] = w;
+      cost[j] = c;
+    }
+  };
+  for (let i = 0; i < n; i++) {
+    if (weak[i] === Infinity) continue;
+    const ch = chars[i];
+    const ignorable = /[\s\p{P}\p{S}A-Za-z0-9]/u.test(ch);
+    relax(i + 1, weak[i] + (ignorable ? 0 : 1), cost[i] + unknownCost(ch));
+    let w = '';
+    for (let L = 1; L <= maxLen && i + L <= n; L++) {
+      w += chars[i + L - 1];
+      const c = costs.get(w);
+      if (c === undefined) continue;
+      const lone = L === 1 && /[\u3400-\u9FFF]/.test(w) ? 1 : 0;
+      relax(i + L, weak[i] + lone, cost[i] + c + WORD_PENALTY);
+    }
+  }
+  return weak[n];
 }

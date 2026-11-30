@@ -804,7 +804,9 @@ export class Canvas extends EventTarget {
       case 'ink': {
         // ペンを離した位置も線に含める（最後の画が短くならないように）
         const lastPt = a.stroke.points[a.stroke.points.length - 1];
-        if (dist(lastPt, w) * this.view.k >= 0.5) a.stroke.points.push({ x: w.x, y: w.y, t: e.timeStamp || performance.now() });
+        // ただし、離した位置が大きく飛んでいる端末もあるので、近いときだけ
+        const gapPx = dist(lastPt, w) * this.view.k;
+        if (gapPx >= 0.5 && gapPx <= 12) a.stroke.points.push({ x: w.x, y: w.y, t: e.timeStamp || performance.now() });
         if (a.stroke.points.length === 1) {
           const q = a.stroke.points[0];
           a.stroke.points.push({ x: q.x + 0.5, y: q.y + 0.5, t: q.t + 1 });

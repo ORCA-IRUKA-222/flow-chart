@@ -81,10 +81,12 @@ export function fixLookalikes(text) {
  * @param corrections  前に直した内容 { 認識結果: 直した文字 }
  * @returns { text, candidates }  candidates は選んだものを先頭にした、重複のない一覧
  */
-export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, naturalness = null } = {}) {
+export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, weakness = null, raw = false } = {}) {
+  const google = (cands || []).filter(Boolean);
+  // 補正を使わない設定: Google の結果をそのまま使う
+  if (raw) return { text: google[0] || null, candidates: [...new Set(google)] };
   const list = [];
-  for (const c of cands || []) {
-    if (!c) continue;
+  for (const c of google) {
     for (const v of [fixLookalikes(c), c]) if (!list.includes(v)) list.push(v);
   }
   if (!list.length) return { text: null, candidates: [] };
@@ -93,35 +95,30 @@ export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, na
     const fixed = corrections[c];
     if (fixed) return { text: fixed, candidates: [fixed, ...list.filter((x) => x !== fixed)] };
   }
-  // 日本語として自然な候補（辞書の言葉にきれいに区切れるもの）を優先する。長さの違いで不公平にならないよう1字あたりで比べる
-  // 字数が違う候補どうしは比べない（何文字書いたかは文字認識の判断を信じる）
+  // 基本は文字認識の1位（Google の認識にも日本語の知識が入っているので、むやみに差し替えない）。
+  // 字数が同じ候補のうち、次のときだけ差し替える:
+  //  - よく使う言葉（ボードの文字・覚えた言葉）とそのまま一致する
+  //  - 1位には辞書に当てはまらない字が2つ以上あり、別の候補ならそれが2つ以上減る（例: 明目の会議 → 明日の会議）
   const len0 = [...list[0]].length;
-  const sameLen = list.map((c) => [...c].length === len0);
-  const nat = naturalness ? list.map((c, i) => (sameLen[i] ? naturalness(c) / Math.max(1, len0) : null)) : null;
-  const bestNat = nat ? Math.min(...nat.filter((v) => v !== null)) : 0;
-  // よく使う言葉と一致する候補を優先する（上位の候補ほど優先）
-  let best = 0;
-  let bestScore = -Infinity;
-  list.forEach((c, rank) => {
-    // 字数が違う候補は選ばない（「データを」より短い「データ」が辞書にあっても、最後の字を消さない）
-    if (!sameLen[rank]) return;
-    let score = -rank * 0.6;
-    if (nat && nat[rank] !== null) score -= (nat[rank] - bestNat) / 700;
-    if (vocab.has(c)) score += 5;
-    else {
-      for (const w of vocab) {
-        if (w.length >= 2 && c.length > w.length && c.includes(w)) {
-          score += 1.5;
-          break;
+  const same = list.filter((c) => [...c].length === len0);
+  let text = list[0];
+  if (!vocab.has(text)) {
+    const known = same.find((c) => vocab.has(c));
+    if (known) text = known;
+    else if (weakness) {
+      const w0 = weakness(text);
+      if (w0 >= 2) {
+        let bestW = w0;
+        for (const c of same) {
+          const w = weakness(c);
+          if (w <= w0 - 2 && w < bestW) {
+            bestW = w;
+            text = c;
+          }
         }
       }
     }
-    if (score > bestScore) {
-      bestScore = score;
-      best = rank;
-    }
-  });
-  const text = list[best];
+  }
   return { text, candidates: [text, ...list.filter((x) => x !== text)] };
 }
 

@@ -82,7 +82,7 @@ test('行分け: 縦に長い字が並んだ1行は、途中で切らない', ()
 test('候補選び: 字数の少ない候補は、辞書にあっても選ばない（最後の字を消さない）', () => {
   const vocab = new Set(['データ', '承認']);
   assert.equal(chooseCandidate(['データを', 'データ'], { vocab }).text, 'データを');
-  assert.equal(chooseCandidate(['承認する', '承認'], { vocab, naturalness: (t) => (t === '承認' ? 0 : 99999) }).text, '承認する');
+  assert.equal(chooseCandidate(['承認する', '承認'], { vocab, weakness: (t) => (t === '承認' ? 0 : 5) }).text, '承認する');
   // 字数が同じなら、辞書の言葉を優先する
   assert.equal(chooseCandidate(['水認', '承認'], { vocab }).text, '承認');
 });

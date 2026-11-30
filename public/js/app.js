@@ -6,7 +6,7 @@ import { recognizeLines } from './handwriting.js';
 import { idbDel, idbGet, idbSet } from './idb.js';
 import { alignNodes, analyzeInk, splitLines, tidyBox, unifySizes } from './recognize.js';
 import { chooseCandidate, wordsOf } from './textfix.js';
-import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts, segmentCost } from './dictionary.js';
+import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts, weakChars } from './dictionary.js';
 import { convertKana } from './handwriting.js';
 import { Sync } from './sync.js';
 import { GitHubSync, checkRepo, markForUpload } from './github-sync.js';
@@ -28,7 +28,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-2';
+export const APP_VERSION = '2026.11.30-3';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -523,17 +523,24 @@ async function runOCR(mode = 'all') {
     // 行ごとに、見た目のそっくりな字を直し、よく使う言葉・前に直した内容に合う候補を選ぶ
     const vocab = buildVocab();
     const corrections = loadCorrections();
-    const costs = await loadWordCosts();
-    const userSet = new Set([...dictSettings.userWords, ...learnedWords()]);
-    const lookup = { get: (w) => (userSet.has(w) ? 1500 : costs ? costs.get(w) : undefined) };
-    const naturalness = costs || userSet.size ? (t) => segmentCost(t, lookup) : null;
-    const chosen = lines.map((_, li) => {
-      const cands = recog.candidates?.[li]?.length ? recog.candidates[li] : [recog.results[li]];
-      return chooseCandidate(cands, { vocab, corrections, naturalness });
-    });
-    // ひらがなを漢字に変換し、辞書の言葉に近ければ直す
-    const lineChoice = await Promise.all(chosen.map((c) => refineLine(c, { vocab, costs })));
+    const raw = dictSettings.rawOcr;
+    const costs = raw ? null : await loadWordCosts();
+    const weakness = makeWeakness(costs);
+    const googleOf = lines.map((_, li) => (recog.candidates?.[li]?.length ? recog.candidates[li] : [recog.results[li]]).filter(Boolean));
+    const chosen = googleOf.map((cands) => chooseCandidate(cands, { vocab, corrections, weakness, raw }));
+    // ひらがなを漢字に変換し（設定でオンのとき）、辞書の言葉に近ければ直す
+    const lineChoice = raw ? chosen : await Promise.all(chosen.map((c) => refineLine(c, { vocab, costs, weakness })));
     if (doc.id !== boardId) return;
+    // 「読み取りの詳細」用に、行ごとの Google の候補と、アプリが選んだ・直した結果を残す
+    const detailOf = result.texts.map((_, i) => {
+      const [start, count] = spans[i];
+      return Array.from({ length: count }, (_, l) => ({
+        google: googleOf[start + l],
+        chosen: chosen[start + l].text,
+        final: lineChoice[start + l].text,
+        strokes: lines[start + l].length,
+      }));
+    });
     // 読み取ったままの文字（直したときに、どの読み間違いだったかを覚えるため）
     const rawOf = result.texts.map((_, i) => {
       const [start, count] = spans[i];
@@ -608,7 +615,7 @@ async function runOCR(mode = 'all') {
     ).map((n) => ({ ...n, x: snap(n.x, 5), y: snap(n.y, 5), z: ++z }));
     shapeNodes.forEach((n) => tx.put('node', n));
     result.texts.forEach((t, i) => {
-      if (t.target.type === 'shape' && textOf[i]) rememberOcr(`node:${shapeNodes[t.target.index].id}`, altsOf[i], rawOf[i]);
+      if (t.target.type === 'shape' && textOf[i]) rememberOcr(`node:${shapeNodes[t.target.index].id}`, altsOf[i], rawOf[i], detailOf[i]);
     });
 
     // 既存ノードの中に書いた文字 → 文字を追加
@@ -618,7 +625,7 @@ async function runOCR(mode = 'all') {
       const prefix = n.text ? `${n.text}\n` : '';
       const text = prefix + textOf[i];
       tx.put('node', { id: n.id, text, ...canvas.fitSize(n, text) });
-      rememberOcr(`node:${n.id}`, altsOf[i].map((a) => prefix + a), prefix + rawOf[i]);
+      rememberOcr(`node:${n.id}`, altsOf[i].map((a) => prefix + a), prefix + rawOf[i], detailOf[i]);
     });
 
     // 矢印 → 線
@@ -641,7 +648,7 @@ async function runOCR(mode = 'all') {
       const edgeId = uid();
       tx.put('edge', { id: edgeId, from, to, label, style: 'orthogonal', arrow: true });
       const li = result.texts.findIndex((t) => t.target.type === 'connector' && t.target.index === index);
-      if (li >= 0 && textOf[li]) rememberOcr(`edge:${edgeId}`, altsOf[li], rawOf[li]);
+      if (li >= 0 && textOf[li]) rememberOcr(`edge:${edgeId}`, altsOf[li], rawOf[li], detailOf[li]);
       edgeCount++;
     });
 
@@ -649,7 +656,7 @@ async function runOCR(mode = 'all') {
     result.texts.forEach((t, i) => {
       if (t.target.type === 'edge' && textOf[i]) {
         tx.put('edge', { id: t.target.id, label: textOf[i] });
-        rememberOcr(`edge:${t.target.id}`, altsOf[i], rawOf[i]);
+        rememberOcr(`edge:${t.target.id}`, altsOf[i], rawOf[i], detailOf[i]);
       }
     });
 
@@ -659,7 +666,7 @@ async function runOCR(mode = 'all') {
       if (t.target.type !== 'free' || !textOf[i]) return;
       const base = { id: uid(), shape: 'text', color: 'default', text: textOf[i], ...tidyBox('text', t.bbox) };
       tx.put('node', { ...base, ...canvas.fitSize(base, base.text), z: ++z });
-      rememberOcr(`node:${base.id}`, altsOf[i], rawOf[i]);
+      rememberOcr(`node:${base.id}`, altsOf[i], rawOf[i], detailOf[i]);
       textCount++;
     });
 
@@ -814,18 +821,50 @@ const textCandidates = new Map();
 /** 整形で読み取ったときの文字（直したかどうかを知るため） */
 const ocrTexts = new Map();
 
-function rememberOcr(key, candidates, text) {
+const ocrDetails = new Map();
+
+function rememberOcr(key, candidates, text, detail) {
   textCandidates.set(key, candidates);
   ocrTexts.set(key, text);
+  if (detail) ocrDetails.set(key, detail);
+}
+
+/** 「読み取りの詳細」: Google が返した候補と、アプリが選んだ・直した結果を行ごとに見せる */
+function showOcrDetail(key) {
+  const detail = ocrDetails.get(key);
+  const out = [];
+  if (!detail) {
+    out.push('このノードの読み取りの記録はありません（整形した直後、アプリを開いている間だけ見られます）。');
+  } else {
+    detail.forEach((d, i) => {
+      out.push(`■ ${i + 1}行目（手書きの線 ${d.strokes} 本）`);
+      out.push(`  Google の候補: ${d.google.length ? d.google.map((c) => `「${c}」`).join(' ') : '（読み取れず）'}`);
+      if (d.chosen !== (d.google[0] ?? null)) out.push(`  アプリが選んだ候補: 「${d.chosen ?? ''}」`);
+      if (d.final !== d.chosen) out.push(`  変換・辞書で直した結果: 「${d.final ?? ''}」`);
+      out.push(`  結果: 「${d.final ?? '（読み取れず）'}」`);
+    });
+    out.push('');
+    out.push(dictSettings.rawOcr ? '設定: 補正を使わない（Google の結果をそのまま使う）' : '設定: 補正を使う' + (dictSettings.kanaConvert ? '・ひらがなを漢字に変換する' : ''));
+  }
+  $('ocrDetailText').textContent = out.join('\n');
+  $('ocrDetailDialog').showModal();
 }
 
 // ---------- 辞書と変換 ----------
 const dictSettings = {
+  // ひらがな → 漢字の変換は、最初はオフ（オンにすると行末の送り仮名が消えることがあったため）
   get kanaConvert() {
-    return localStorage.getItem('fc:kanaConvert') !== '0';
+    return localStorage.getItem('fc:kanaConvertOn') === '1';
   },
   set kanaConvert(v) {
-    localStorage.setItem('fc:kanaConvert', v ? '1' : '0');
+    localStorage.setItem('fc:kanaConvertOn', v ? '1' : '0');
+  },
+  // 補正を使わない（Google の結果をそのまま使う）
+  get rawOcr() {
+    return localStorage.getItem('fc:rawOcr') === '1';
+  },
+  set rawOcr(v) {
+    localStorage.setItem('fc:rawOcr', v ? '1' : '0');
   },
   get userWords() {
     try {
@@ -852,6 +891,14 @@ function loadWordCosts() {
   return wordCostsPromise;
 }
 
+/** 「辞書に当てはまらない字」の数を返す関数（登録した言葉・覚えた言葉も辞書の言葉として扱う） */
+function makeWeakness(costs) {
+  const userSet = new Set([...dictSettings.userWords, ...learnedWords()]);
+  if (!costs && !userSet.size) return null;
+  const lookup = { get: (w) => (userSet.has(w) ? 1500 : costs ? costs.get(w) : undefined) };
+  return (t) => weakChars(t, lookup);
+}
+
 function learnedWords() {
   try {
     return JSON.parse(localStorage.getItem('fc:vocab')) || [];
@@ -866,7 +913,7 @@ function learnedWords() {
  *  2) 登録した言葉・覚えた言葉・内蔵の言葉と1字だけ違えば直す
  * 変換前・補正前の文字も候補に残す。
  */
-async function refineLine(choice, { vocab, costs }) {
+async function refineLine(choice, { vocab, costs, weakness }) {
   if (!choice.text) return choice;
   const words = buildWordList(dictSettings.userWords, learnedWords(), BUILTIN_WORDS);
   const wordSet = new Set(words);
@@ -892,10 +939,8 @@ async function refineLine(choice, { vocab, costs }) {
       }
     }
   }
-  // 自然さの判定では、登録した言葉・覚えた言葉もよく使う言葉として扱う
-  const userSet = new Set([...dictSettings.userWords, ...learnedWords()]);
-  const lookup = { get: (w) => (userSet.has(w) ? 1500 : costs ? costs.get(w) : undefined) };
-  const corrected = correctLine(text, words, known, choice.candidates, (t) => segmentCost(t, lookup));
+  const trusted = new Set([...dictSettings.userWords, ...learnedWords()]);
+  const corrected = correctLine(text, words, known, choice.candidates, weakness, trusted);
   if (corrected !== text) {
     extra.push(text);
     text = corrected;
@@ -905,6 +950,7 @@ async function refineLine(choice, { vocab, costs }) {
 
 function openDictDialog() {
   $('kanaConvert').checked = dictSettings.kanaConvert;
+  $('rawOcr').checked = dictSettings.rawOcr;
   $('userWords').value = dictSettings.userWords.join('\n');
   const learned = learnedWords().length;
   const fixes = Object.keys(loadCorrections()).length;
@@ -917,6 +963,7 @@ function bindDictDialog() {
   $('dictForm').addEventListener('submit', (e) => {
     if (e.submitter?.value !== 'ok') return;
     dictSettings.kanaConvert = $('kanaConvert').checked;
+    dictSettings.rawOcr = $('rawOcr').checked;
     dictSettings.userWords = [
       ...new Set(
         $('userWords')
@@ -1012,7 +1059,10 @@ function openFixMenu(anchor, k, id) {
     entries.push({ head: '読み取りの候補' });
     for (const c of cands.slice(0, 6)) entries.push({ label: c, onClick: () => setText(c), cand: true });
   }
-  entries.push({ label: 'キーボードで入力', sub: '文字を打ち直す', onClick: () => canvas.startEdit(k, id) });
+  entries.push({ label: 'キーボードで入力', sub: '文字を打ち直す（Enter で改行）', onClick: () => canvas.startEdit(k, id) });
+  if (ocrDetails.has(`${k}:${id}`)) {
+    entries.push({ label: '読み取りの詳細', sub: 'Google の候補と、アプリが直した内容を見る', onClick: () => showOcrDetail(`${k}:${id}`) });
+  }
   entries.push({
     label: '手書きで書き直す',
     sub: k === 'node' ? '文字を消して、ノードの中に書き直す' : 'ラベルを消して、線の近くに書き直す',

@@ -47,29 +47,35 @@ test('ひらがなの部分', () => {
   assert.deepEqual(hiraganaRuns('こーひー'), [[0, 'こーひー']]);
 });
 
-test('日本語としての自然さで候補を選ぶ', async () => {
+test('候補選び: Google の1位を尊重し、はっきり不自然なときだけ差し替える', async () => {
   const { readFileSync } = await import('node:fs');
-  const { parseWordCosts, segmentCost } = await import('../public/js/dictionary.js');
+  const { parseWordCosts, weakChars } = await import('../public/js/dictionary.js');
   const { chooseCandidate } = await import('../public/js/textfix.js');
   const costs = parseWordCosts(readFileSync(new URL('../public/dict/words.txt', import.meta.url), 'utf8'));
   assert.ok(costs.size > 50000);
-  const nat = (t) => segmentCost(t, costs);
-  assert.ok(nat('明日の会議') < nat('明目の会議'));
-  assert.ok(nat('申請を承認する') < nat('申講を承誌する'));
-  // 文字認識の1位が不自然なら、自然な候補を選ぶ
-  assert.equal(chooseCandidate(['明目の会議', '明日の会議'], { naturalness: nat }).text, '明日の会議');
-  assert.equal(chooseCandidate(['書類を提出する', '書類を提出す3'], { naturalness: nat }).text, '書類を提出する');
-  // どちらも自然なら、文字認識の順番を尊重する
-  assert.equal(chooseCandidate(['会議室', '会議'], { naturalness: nat }).text, '会議室');
+  const weakness = (t) => weakChars(t, costs);
+  assert.equal(weakness('明日の会議'), 0);
+  assert.equal(weakness('明目の会議'), 2);
+  // 1位に辞書に当てはまらない字が多く、別の候補ならなくなる → 差し替える
+  assert.equal(chooseCandidate(['明目の会議', '明日の会議'], { weakness }).text, '明日の会議');
+  // どちらも自然なら、Google の1位のまま
+  assert.equal(chooseCandidate(['会議を聞く', '会議を開く'], { weakness }).text, '会議を聞く');
+  assert.equal(chooseCandidate(['書類を提出する', '書類を提出す3'], { weakness }).text, '書類を提出する');
+  assert.equal(chooseCandidate(['会議室', '会議'], { weakness }).text, '会議室');
+  // 補正を使わない設定
+  assert.equal(chooseCandidate(['入カ', '入力'], { raw: true }).text, '入カ');
 });
 
 test('辞書で直す: 字を足したり消したりしない（助詞が消えない）', async () => {
   const { readFileSync } = await import('node:fs');
-  const { parseWordCosts, segmentCost } = await import('../public/js/dictionary.js');
+  const { parseWordCosts, weakChars } = await import('../public/js/dictionary.js');
   const costs = parseWordCosts(readFileSync(new URL('../public/dict/words.txt', import.meta.url), 'utf8'));
-  const nat = (t) => segmentCost(t, costs);
+  const weak = (t) => weakChars(t, costs);
   const known = { has: (w) => words.includes(w) || costs.has(w) };
-  assert.equal(correctLine('データを', words, known, [], nat), 'データを');
-  assert.equal(correctLine('承誌', words, known, [], nat), '承認');
-  assert.equal(correctLine('顧客デ一タを登録', words, known, [], nat), '顧客データを登録');
+  assert.equal(correctLine('データを', words, known, [], weak), 'データを');
+  assert.equal(correctLine('承誌', words, known, [], weak), '承認');
+  assert.equal(correctLine('顧客デ一タを登録', words, known, [], weak), '顧客データを登録');
+  // 登録した言葉なら、当てはまらない字が1つ減るだけでも直す
+  const userWeak = (t) => weakChars(t, { get: (w) => (w === '在庫引当' ? 1500 : costs.get(w)) });
+  assert.equal(correctLine('在庫引ヨ', words, known, [], userWeak, new Set(['在庫引当'])), '在庫引当');
 });

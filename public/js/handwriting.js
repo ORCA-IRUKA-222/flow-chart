@@ -163,9 +163,12 @@ export function parseConversion(json, input) {
   const entry = json[1]?.[0];
   const cands = entry?.[1];
   if (!Array.isArray(cands)) return [];
+  // 入力の一部だけを変換した候補（「しょうにんする」→「承認」など）を使うと後ろの字が消えるので、
+  // 入力全体を変換したと確かめられる候補だけを使う
   const matched = entry?.[3]?.matched_length;
   const len = [...input].length;
-  return cands.filter((c, i) => typeof c === 'string' && c && (!Array.isArray(matched) || matched[i] === undefined || matched[i] >= len));
+  if (!Array.isArray(matched)) return [];
+  return cands.filter((c, i) => typeof c === 'string' && c && matched[i] === len);
 }
 
 /**

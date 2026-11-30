@@ -119,7 +119,11 @@
         <p class="dialog-title">辞書と変換</p>
         <label class="check-row">
           <input type="checkbox" id="kanaConvert" />
-          <span><b>ひらがなで書いたら漢字に変換する</b><small>Google 日本語入力の変換を使います（インターネット接続が必要）。変換前のひらがなは「直す」の候補に残ります</small></span>
+          <span><b>ひらがなで書いたら漢字に変換する（試験中）</b><small>Google 日本語入力の変換を使います（インターネット接続が必要）。変換前のひらがなは「直す」の候補に残ります</small></span>
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="rawOcr" />
+          <span><b>補正を使わない</b><small>Google の文字認識の結果をそのまま使います。補正で悪くなっていないか比べるときに</small></span>
         </label>
         <label class="field" for="userWords">登録した言葉（1行に1つ）</label>
         <textarea id="userWords" rows="8" placeholder="例:&#10;在庫引当&#10;月次締め&#10;〇〇システム"></textarea>
@@ -128,6 +132,16 @@
         <div class="dialog-actions">
           <button value="cancel" class="btn" formnovalidate>キャンセル</button>
           <button value="ok" class="btn primary">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="ocrDetailDialog">
+      <form method="dialog">
+        <p class="dialog-title">読み取りの詳細</p>
+        <pre id="ocrDetailText" class="pen-test-log"></pre>
+        <div class="dialog-actions">
+          <button value="close" class="btn primary">閉じる</button>
         </div>
       </form>
     </dialog>
