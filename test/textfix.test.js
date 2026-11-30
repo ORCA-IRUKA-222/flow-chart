@@ -86,3 +86,34 @@ test('候補選び: 字数の少ない候補は、辞書にあっても選ばな
   // 字数が同じなら、辞書の言葉を優先する
   assert.equal(chooseCandidate(['水認', '承認'], { vocab }).text, '承認');
 });
+
+test('実際の読み取り: 1位が最後の字を落としていたら、続きの候補を使う', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { parseWordCosts, weakChars, segmentCost } = await import('../public/js/dictionary.js');
+  const costs = parseWordCosts(readFileSync(new URL('../public/dict/words.txt', import.meta.url), 'utf8'));
+  const weakness = (t) => weakChars(t, costs);
+  const cost = (t) => segmentCost(t, costs);
+  // タブレットで実際に Google から返ってきた候補（1行目）
+  const line1 = [
+    '待機スペースで待っていた保護', '待機スペースで待っていた保護し', '待機スペースで待っていた保護者', '待機スペースで待っていた保護有',
+    '待機スペースで待っていた保護に', '待機スペースで待っていた保護有し', '待機スペースで待っていた保護教', '待機スペースで待っていた保護ス',
+    '待機スペースで待っていた保護者に', '待機スペースで待っていた保護者し',
+  ];
+  assert.equal(chooseCandidate(line1, { weakness, cost }).text, '待機スペースで待っていた保護者に');
+  // 2行目: 「Pレ」は英字の V
+  const line2 = [
+    'Pレの上映を提案・実施した', 'PVの上映を提案・実施した', 'pレの上映を提案・実施した', 'Pレの上映を提案実施した', 'Pレの上映を捉案・実施した',
+    'PVの上映を提案実施した', 'pVの上映を提案・実施した', 'pレの上映を提案実施した', 'Pvの上映を提案・実施した', 'PVの上映を捉案・実施した',
+  ];
+  assert.equal(chooseCandidate(line2, { weakness, cost }).text, 'PVの上映を提案・実施した');
+  // 1位が完全なら、短い・長い候補が少しあっても1位のまま
+  assert.equal(chooseCandidate(['データを保存する', 'データを保存', 'データを保存するし'], { weakness, cost }).text, 'データを保存する');
+});
+
+test('英字の隣のカタカナ', () => {
+  assert.equal(fixLookalikes('Pレ'), 'PV');
+  assert.equal(fixLookalikes('pレ'), 'pv');
+  assert.equal(fixLookalikes('ロK'), 'OK');
+  assert.equal(fixLookalikes('レベル'), 'レベル');
+  assert.equal(fixLookalikes('Aレベル'), 'Aレベル'); // 後ろがカタカナなら「レ」のまま
+});

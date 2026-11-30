@@ -6,7 +6,7 @@ import { recognizeLines } from './handwriting.js';
 import { idbDel, idbGet, idbSet } from './idb.js';
 import { alignNodes, analyzeInk, splitLines, tidyBox, unifySizes } from './recognize.js';
 import { chooseCandidate, wordsOf } from './textfix.js';
-import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts, weakChars } from './dictionary.js';
+import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts, segmentCost, weakChars } from './dictionary.js';
 import { convertKana } from './handwriting.js';
 import { Sync } from './sync.js';
 import { GitHubSync, checkRepo, markForUpload } from './github-sync.js';
@@ -28,7 +28,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-4';
+export const APP_VERSION = '2026.11.30-5';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -527,7 +527,8 @@ async function runOCR(mode = 'all') {
     const costs = raw ? null : await loadWordCosts();
     const weakness = makeWeakness(costs);
     const googleOf = lines.map((_, li) => (recog.candidates?.[li]?.length ? recog.candidates[li] : [recog.results[li]]).filter(Boolean));
-    const chosen = googleOf.map((cands) => chooseCandidate(cands, { vocab, corrections, weakness, raw }));
+    const cost = makeCost(costs);
+    const chosen = googleOf.map((cands) => chooseCandidate(cands, { vocab, corrections, weakness, cost, raw }));
     // ひらがなを漢字に変換し（設定でオンのとき）、辞書の言葉に近ければ直す
     const lineChoice = raw ? chosen : await Promise.all(chosen.map((c) => refineLine(c, { vocab, costs, weakness })));
     if (doc.id !== boardId) return;
@@ -918,12 +919,23 @@ function loadWordCosts() {
   return wordCostsPromise;
 }
 
-/** 「辞書に当てはまらない字」の数を返す関数（登録した言葉・覚えた言葉も辞書の言葉として扱う） */
-function makeWeakness(costs) {
+/** 辞書の引き方（登録した言葉・覚えた言葉も辞書の言葉として扱う） */
+function makeLookup(costs) {
   const userSet = new Set([...dictSettings.userWords, ...learnedWords()]);
   if (!costs && !userSet.size) return null;
-  const lookup = { get: (w) => (userSet.has(w) ? 1500 : costs ? costs.get(w) : undefined) };
-  return (t) => weakChars(t, lookup);
+  return { get: (w) => (userSet.has(w) ? 1500 : costs ? costs.get(w) : undefined) };
+}
+
+/** 「辞書に当てはまらない字」の数を返す関数 */
+function makeWeakness(costs) {
+  const lookup = makeLookup(costs);
+  return lookup ? (t) => weakChars(t, lookup) : null;
+}
+
+/** 辞書で区切ったときのコスト（小さいほど自然）を返す関数 */
+function makeCost(costs) {
+  const lookup = makeLookup(costs);
+  return lookup ? (t) => segmentCost(t, lookup) : null;
 }
 
 function learnedWords() {

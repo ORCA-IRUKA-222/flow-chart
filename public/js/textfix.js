@@ -52,11 +52,29 @@ function neighborKinds(chars, i) {
   return kinds;
 }
 
+// 英字の隣で読み違えやすいカタカナ（例: PV が Pレ になる）
+const TO_LATIN = new Map([
+  ['レ', 'V'],
+  ['ロ', 'O'],
+]);
+const isLatin = (c) => /[A-Za-z]/.test(c || '');
+
 export function fixLookalikes(text) {
   if (!text) return text;
   const chars = [...text];
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i];
+    // 前か後ろが英字で、もう片方がカタカナでなければ英字にする（大文字・小文字は隣に合わせる）
+    if (TO_LATIN.has(c)) {
+      const prev = chars[i - 1];
+      const next = chars[i + 1];
+      const latinNeighbor = isLatin(prev) ? prev : isLatin(next) ? next : null;
+      if (latinNeighbor && !(isKatakana(prev || '') && prev !== 'ー') && !isKatakana(next || '')) {
+        const L = TO_LATIN.get(c);
+        chars[i] = latinNeighbor === latinNeighbor.toLowerCase() ? L.toLowerCase() : L;
+        continue;
+      }
+    }
     const kinds = neighborKinds(chars, i);
     if (!kinds.length) continue;
     const has = (k) => kinds.includes(k);
@@ -81,12 +99,39 @@ export function fixLookalikes(text) {
  * @param corrections  前に直した内容 { 認識結果: 直した文字 }
  * @returns { text, candidates }  candidates は選んだものを先頭にした、重複のない一覧
  */
-export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, weakness = null, raw = false } = {}) {
+export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, weakness = null, cost = null, raw = false } = {}) {
   const google = (cands || []).filter(Boolean);
   // 補正を使わない設定: Google の結果をそのまま使う
   if (raw) return { text: google[0] || null, candidates: [...new Set(google)] };
+  // 文字認識の1位は、行の最後の字を落とすことがある（例: 1位「…保護」、ほかの候補「…保護者に」）。
+  // 候補の半分以上が1位より長く、1位の続きになっている候補があれば、1位は途中で切れているとみなし、
+  // 続きの候補のうち最も長いもの（同じ長さなら辞書に当てはまらない字が少ないもの → 順位が上のもの）を使う
+  const ordered = [...google];
+  const top = google[0];
+  if (top) {
+    const len = (c) => [...c].length;
+    const longer = google.filter((c) => len(c) > len(top));
+    const ext = longer.filter((c) => c.startsWith(top));
+    if (longer.length * 2 > google.length && ext.length) {
+      const L = Math.max(...ext.map(len));
+      let pick = null;
+      let pickW = Infinity;
+      let pickC = Infinity;
+      for (const c of ext.filter((x) => len(x) === L)) {
+        const w = weakness ? weakness(c) : 0;
+        const k = cost ? cost(c) : 0;
+        if (w < pickW || (w === pickW && k < pickC)) {
+          pickW = w;
+          pickC = k;
+          pick = c;
+        }
+      }
+      ordered.splice(ordered.indexOf(pick), 1);
+      ordered.unshift(pick);
+    }
+  }
   const list = [];
-  for (const c of google) {
+  for (const c of ordered) {
     for (const v of [fixLookalikes(c), c]) if (!list.includes(v)) list.push(v);
   }
   if (!list.length) return { text: null, candidates: [] };
