@@ -53,6 +53,7 @@ export class Canvas extends EventTarget {
     this.view = { x: 0, y: 0, k: 1 };
     this.tool = 'select'; // select | text | shape | eraser
     this.zoomLocked = false; // true の間は拡大率を変えない（ピンチは移動だけになる）
+    this.searchHits = new Set(); // 検索に一致したノード（枠を目立たせる）
     this.lastPen = 'text';
     this.penButtons = 0;
     this.swapPenButtons = false;
@@ -276,6 +277,30 @@ export class Canvas extends EventTarget {
     } else {
       this.select(nodes, [], ink);
     }
+  }
+
+  /** 検索に一致したノードを目立たせる */
+  setSearchHits(ids) {
+    this.searchHits = new Set(ids);
+    this.requestRender();
+  }
+
+  /** ノード（または線）の場所へ画面を移動する。小さすぎる表示なら少し拡大する */
+  focusOn(k, id) {
+    let p = null;
+    if (k === 'node') {
+      const n = this.doc.node(id);
+      if (n) p = center(n);
+    } else {
+      const line = this.edgeLines().find((l) => l.id === id);
+      if (line) p = pointAlong(line.points, 0.5);
+    }
+    if (!p) return false;
+    const zoom = this.zoomLocked ? this.view.k : Math.max(this.view.k, 0.8);
+    this.centerOn(p, zoom);
+    if (k === 'node') this.select([id]);
+    else this.select([], [id]);
+    return true;
   }
 
   // ---------- ノード操作 ----------
@@ -1191,10 +1216,11 @@ export class Canvas extends EventTarget {
       }
       const sel = this.selNodes.has(n.id);
       const target = this.action?.type === 'connect' && this.action.target === n.id;
-      const stateKey = `${n.u}|${sel}|${target}`;
+      const hit = this.searchHits.has(n.id);
+      const stateKey = `${n.u}|${sel}|${target}|${hit}`;
       if (ne.key === stateKey) continue;
       ne.key = stateKey;
-      updateNodeEl(ne, n, { sel, target, editing: this.editing?.k === 'node' && this.editing.id === n.id });
+      updateNodeEl(ne, n, { sel, target, hit, editing: this.editing?.k === 'node' && this.editing.id === n.id });
     }
     for (const [id, ne] of this.nodeEls) {
       if (!seen.has(id)) {
@@ -1466,13 +1492,13 @@ function createNodeEl(id) {
   return { root, shapeSvg, label, key: '', shapeKey: '' };
 }
 
-function updateNodeEl(ne, n, { sel, target, editing }) {
+function updateNodeEl(ne, n, { sel, target, hit, editing }) {
   const s = ne.root.style;
   s.transform = `translate(${n.x}px, ${n.y}px)`;
   s.width = `${n.w}px`;
   s.height = `${n.h}px`;
   s.zIndex = String(Math.round(n.z || 0));
-  ne.root.className = `node shape-${n.shape} c-${n.color || 'default'}${sel ? ' selected' : ''}${target ? ' drop-target' : ''}`;
+  ne.root.className = `node shape-${n.shape} c-${n.color || 'default'}${sel ? ' selected' : ''}${target ? ' drop-target' : ''}${hit ? ' search-hit' : ''}`;
   const shapeKey = `${n.shape}|${n.w}|${n.h}`;
   if (ne.shapeKey !== shapeKey) {
     ne.shapeKey = shapeKey;

@@ -543,6 +543,7 @@ svg {
   #zoomOut,
   #zoomIn,
   #zoomLabel,
+  #clearInk,
   .toolbar .divider,
   .ocr-sub {
     display: none;
@@ -1427,4 +1428,110 @@ dialog {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* 検索 */
+.node.search-hit .shape > * {
+  stroke: #e8a317;
+  stroke-width: 3.5;
+}
+
+.search-panel {
+  position: absolute;
+  right: 12px;
+  top: calc(var(--topbar-h) + env(safe-area-inset-top) + 8px);
+  width: min(380px, calc(100% - 24px));
+  max-height: calc(100% - var(--topbar-h) - 120px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  z-index: 26;
+  overflow: hidden;
+}
+
+.search-panel[hidden] {
+  display: none;
+}
+
+.search-head {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+#searchInput {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 16px;
+}
+
+.search-opts {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.search-opts label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.search-results li {
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.search-results li:hover,
+.search-results li.active {
+  background: var(--accent-soft);
+}
+
+.search-results .r-text {
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.search-results .r-text mark {
+  background: #f5d36b;
+  color: #1d2330;
+  border-radius: 2px;
+}
+
+.search-results .r-meta {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+@media (max-width: 640px) {
+  .search-panel {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    top: calc(var(--topbar-h) * 2 + env(safe-area-inset-top) + 8px);
+  }
 }

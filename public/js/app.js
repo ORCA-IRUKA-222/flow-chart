@@ -5,7 +5,7 @@ import { Doc } from './doc.js';
 import { recognizeLines } from './handwriting.js';
 import { idbDel, idbGet, idbSet } from './idb.js';
 import { alignNodes, analyzeInk, splitLineIntoChunks, splitLines, tidyBox, unifySizes } from './recognize.js';
-import { chooseCandidate, wordsOf } from './textfix.js';
+import { chooseCandidate, normalizeForSearch, searchIndex, wordsOf } from './textfix.js';
 import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts, segmentCost, weakChars } from './dictionary.js';
 import { convertKana } from './handwriting.js';
 import { Sync } from './sync.js';
@@ -28,7 +28,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-6';
+export const APP_VERSION = '2026.11.30-7';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -1428,6 +1428,11 @@ function bindUI() {
     if (t instanceof HTMLInputElement || t?.isContentEditable || document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
+    if (mod && key === 'f') {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
     // サイドボタンを PageDown / PageUp キーとして送るペン（Redmi / Xiaomi のスマートペンなど）
     if ((e.key === 'PageDown' || e.key === 'PageUp') && !mod && (canvas.penSeen || window.matchMedia('(pointer: coarse)').matches)) {
       e.preventDefault();
@@ -1507,6 +1512,7 @@ function bindUI() {
   });
   bindPenTest();
   bindDictDialog();
+  bindSearch();
   // 単語リストは、手が空いたときに先に読み込んでおく（整形を速くするため）
   setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(() => loadWordCosts()) : loadWordCosts()), 3000);
   $('penSwap').checked = localStorage.getItem('fc:penSwap') === '1';
@@ -1534,6 +1540,157 @@ function bindUI() {
 }
 
 const saveViewSoon = debounce(saveView, 400);
+
+// ---------- ノードの検索 ----------
+const search = { results: [], active: -1, token: 0 };
+
+function openSearch() {
+  canvas.finishEdit();
+  $('searchPanel').hidden = false;
+  const input = $('searchInput');
+  input.focus();
+  input.select();
+  runSearch();
+}
+
+function closeSearch() {
+  $('searchPanel').hidden = true;
+  search.results = [];
+  search.active = -1;
+  canvas.setSearchHits([]);
+}
+
+const runSearchSoon = debounce(() => runSearch(), 150);
+
+/** 一致した部分を <mark> で囲んだ要素を作る（全角・半角などの違いを無視して探す） */
+function highlightText(text, query) {
+  const q = normalizeForSearch(query);
+  const chars = [...text];
+  // 元の1文字ごとに、そろえた文字列のどこに当たるかを記録する
+  let norm = '';
+  const starts = [];
+  for (const c of chars) {
+    starts.push(norm.length);
+    norm += normalizeForSearch(c);
+  }
+  const at = norm.indexOf(q);
+  const span = el('div', { class: 'r-text' });
+  if (at < 0) {
+    span.textContent = text;
+    return span;
+  }
+  const from = starts.findIndex((p, i) => p <= at && (i === starts.length - 1 || starts[i + 1] > at));
+  let to = from;
+  while (to < chars.length && starts[to] < at + q.length) to++;
+  span.append(chars.slice(0, from).join(''), el('mark', {}, chars.slice(from, to).join('')), chars.slice(to).join(''));
+  return span;
+}
+
+async function runSearch() {
+  const query = $('searchInput').value;
+  const all = $('searchAll').checked;
+  const token = ++search.token;
+  const results = [];
+  if (normalizeForSearch(query)) {
+    const scan = (boardId, name, board) => {
+      const found = [];
+      for (const n of Object.values(board.nodes || {})) {
+        if (!n.deleted && searchIndex(n.text, query) >= 0) found.push({ boardId, name, k: 'node', id: n.id, text: n.text, x: n.x, y: n.y });
+      }
+      for (const e of Object.values(board.edges || {})) {
+        if (e.deleted || searchIndex(e.label, query) < 0) continue;
+        const a = board.nodes?.[e.from];
+        found.push({ boardId, name, k: 'edge', id: e.id, text: e.label, x: a?.x ?? 0, y: a?.y ?? 0 });
+      }
+      // 上から下、左から右の順に並べる
+      found.sort((p, q) => p.y - q.y || p.x - q.x);
+      results.push(...found);
+    };
+    scan(doc.id, boardName(doc.id), doc.board);
+    if (all) {
+      for (const b of state.boards) {
+        if (b.id === doc.id) continue;
+        const data = await idbGet(`board:${b.id}`);
+        if (token !== search.token) return;
+        if (data) scan(b.id, b.name, data);
+      }
+    }
+  }
+  if (token !== search.token) return;
+  search.results = results.slice(0, 300);
+  search.active = search.results.length ? 0 : -1;
+  canvas.setSearchHits(search.results.filter((r) => r.boardId === doc.id && r.k === 'node').map((r) => r.id));
+  renderSearchResults(query);
+}
+
+function renderSearchResults(query) {
+  const list = $('searchResults');
+  const q = normalizeForSearch(query);
+  $('searchCount').textContent = !q ? '文字を入れると探します' : search.results.length ? `${search.results.length} 件` : '見つかりません';
+  list.replaceChildren(
+    ...search.results.map((r, i) => {
+      const li = el(
+        'li',
+        { class: i === search.active ? 'active' : '', role: 'option' },
+        highlightText(r.text, query),
+        el('div', { class: 'r-meta' }, `${r.boardId === doc.id ? 'このボード' : r.name}・${r.k === 'node' ? 'ノード' : '線のラベル'}`),
+      );
+      li.addEventListener('click', () => jumpToResult(i));
+      return li;
+    }),
+  );
+}
+
+async function jumpToResult(i) {
+  const r = search.results[i];
+  if (!r) return;
+  search.active = i;
+  if (r.boardId !== state.currentId) {
+    await openBoard(r.boardId);
+    await runSearch();
+    search.active = search.results.findIndex((x) => x.boardId === r.boardId && x.id === r.id);
+  }
+  canvas.focusOn(r.k, r.id);
+  renderSearchResults($('searchInput').value);
+  // スマホでは一覧がキャンバスを隠すので、移動したら閉じる
+  if (window.matchMedia('(max-width: 640px)').matches) $('searchPanel').hidden = true;
+}
+
+function bindSearch() {
+  $('searchBtn').addEventListener('click', () => ($('searchPanel').hidden ? openSearch() : closeSearch()));
+  $('searchClose').addEventListener('click', closeSearch);
+  $('searchInput').addEventListener('input', runSearchSoon);
+  $('searchAll').addEventListener('change', () => runSearch());
+  $('searchInput').addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeSearch();
+    } else if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      if (!search.results.length) return;
+      // Enter を押すたびに次の結果へ
+      const i = search.active < 0 ? 0 : e.shiftKey ? (search.active - 1 + search.results.length) % search.results.length : search.active;
+      jumpToResult(i).then(() => {
+        if (!e.shiftKey) search.active = (i + 1) % search.results.length;
+      });
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!search.results.length) return;
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      search.active = (search.active + d + search.results.length) % search.results.length;
+      renderSearchResults($('searchInput').value);
+      $('searchResults').children[search.active]?.scrollIntoView({ block: 'nearest' });
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      $('searchInput').select();
+    }
+  });
+  // 図が変わったら、一致の表示を更新する
+  doc.addEventListener('change', () => {
+    if (!$('searchPanel').hidden) runSearchSoon();
+  });
+}
 
 function toggleZoomLock() {
   canvas.setZoomLock(!canvas.zoomLocked);

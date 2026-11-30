@@ -72,6 +72,9 @@
               <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
             </button>
             <span class="divider"></span>
+            <button id="searchBtn" class="icon-btn" title="ノードを検索（Ctrl+F）" aria-label="ノードを検索">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5" /></svg>
+            </button>
             <button id="addNode" class="icon-btn" title="ノードを追加（キャンバスをダブルタップでも追加）" aria-label="ノードを追加">
               <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2" /><path d="M12 9v6M9 12h6" /></svg>
             </button>
@@ -104,6 +107,19 @@
         </div>
         <div id="selbar" class="selbar" hidden></div>
         <div id="hint" class="hint"></div>
+        <div id="searchPanel" class="search-panel" role="search" hidden>
+          <div class="search-head">
+            <input id="searchInput" type="search" placeholder="ノードの文字を検索" autocomplete="off" enterkeyhint="search" aria-label="検索する文字" />
+            <button id="searchClose" class="icon-btn" title="閉じる（Esc）" aria-label="検索を閉じる">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          <div class="search-opts">
+            <span id="searchCount"></span>
+            <label><input type="checkbox" id="searchAll" /> すべてのボード</label>
+          </div>
+          <ul id="searchResults" class="search-results"></ul>
+        </div>
         <button id="editDone" class="btn primary edit-done" hidden title="入力を終わる（Ctrl+Enter / Esc）">完了</button>
       </main>
     </div>

@@ -136,3 +136,13 @@ test('長い1行は、字と字の間で数文字ずつに区切る', async () =
   // 短い行は区切らない
   assert.equal(splitLineIntoChunks(chars.slice(0, 6).flat(), 8).length, 1);
 });
+
+test('検索: 全角半角・大文字小文字・ひらがなカタカナ・改行の違いを無視する', async () => {
+  const { searchIndex } = await import('../public/js/textfix.js');
+  assert.ok(searchIndex('データを保存する', 'でーた') >= 0);
+  assert.ok(searchIndex('ＰＶの上映', 'pv') >= 0);
+  assert.ok(searchIndex('申請書を\n提出する', '申請書を提出') >= 0);
+  assert.ok(searchIndex('ログイン', 'ろぐいん') >= 0);
+  assert.equal(searchIndex('承認', '却下'), -1);
+  assert.equal(searchIndex('承認', ''), -1);
+});

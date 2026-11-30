@@ -176,3 +176,21 @@ export function wordsOf(text) {
   }
   return out;
 }
+
+/**
+ * 検索用に文字をそろえる: 全角・半角（NFKC）、大文字・小文字、カタカナ・ひらがな、空白・改行の違いをなくす
+ */
+export function normalizeForSearch(text) {
+  return String(text || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
+    .replace(/\s+/g, '');
+}
+
+/** text に query が含まれていれば、その位置（そろえた文字での位置）。なければ -1 */
+export function searchIndex(text, query) {
+  const q = normalizeForSearch(query);
+  if (!q) return -1;
+  return normalizeForSearch(text).indexOf(q);
+}
