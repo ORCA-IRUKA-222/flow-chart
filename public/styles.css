@@ -1388,3 +1388,22 @@ dialog {
   font-size: 16px;
   resize: vertical;
 }
+
+/* 文字の入力中に出す「完了」ボタン（タブレットのキーボードに隠れないよう上に出す） */
+.edit-done {
+  position: absolute;
+  right: 12px;
+  top: calc(var(--topbar-h) + env(safe-area-inset-top) + 10px);
+  z-index: 25;
+  box-shadow: var(--shadow);
+}
+
+.edit-done[hidden] {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .edit-done {
+    top: calc(var(--topbar-h) * 2 + env(safe-area-inset-top) + 10px);
+  }
+}

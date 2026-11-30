@@ -28,7 +28,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-1';
+export const APP_VERSION = '2026.11.30-2';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -572,10 +572,22 @@ async function runOCR(mode = 'all') {
 
     const keepStrokes = new Set([...result.leftover, ...skipped]);
     const failed = [];
+    let failedLines = 0;
     result.texts.forEach((t, i) => {
       if (!textOf[i]) {
         failed.push(i);
         t.idx.forEach((s) => keepStrokes.add(s));
+        return;
+      }
+      // 一部の行だけ読めなかったときは、その行の手書きを残す（黙って消さない）
+      const [start, count] = spans[i];
+      for (let l = 0; l < count; l++) {
+        if (lineChoice[start + l]?.text) continue;
+        failedLines++;
+        for (const pts of lines[start + l]) {
+          const k = t.strokes.indexOf(pts);
+          if (k >= 0) keepStrokes.add(t.idx[k]);
+        }
       }
     });
 
@@ -665,6 +677,8 @@ async function runOCR(mode = 'all') {
     const keepOriginal = new Set(strokes.map((_, i) => i).filter((i) => !subset.includes(i)));
     keepStrokes.forEach((i) => keepOriginal.add(subset[i]));
     const after = strokes.filter((_, i) => keepOriginal.has(i));
+    // 計算した大きさで文字が収まりきらなければ、実際の表示に合わせて広げる
+    canvas.growToFit(doc.nodes().filter((n) => n.text).map((n) => n.id));
     canvas.setInk(after);
     pushHistory({ doc: committed, ink: { type: 'replace', before: strokes, after } });
     if (shapeNodes.length) canvas.select(shapeNodes.map((n) => n.id));
@@ -683,7 +697,8 @@ async function runOCR(mode = 'all') {
       if (recognizedTexts) parts.push(`文字 ${recognizedTexts}`);
       const scope = onlySelected ? '選んだ範囲を' : '';
       const fixNote = recognizedTexts ? ' ／ 文字が違うときは、選んで「直す」' : '';
-      toast(`${scope}整形しました（${parts.join('・') || '変更'}）${failed.length ? ' ／ 読めなかった文字は残しています' : keptNote || fixNote}`, { duration: 4500 });
+      const unread = failed.length || failedLines ? ' ／ 読めなかった文字は手書きのまま残しています' : '';
+      toast(`${scope}整形しました（${parts.join('・') || '変更'}）${unread || keptNote || fixNote}`, { duration: 4500 });
     }
   } catch (err) {
     console.error(err);
@@ -1335,6 +1350,13 @@ function bindUI() {
     updateHint();
   });
   canvas.addEventListener('tool', onToolChanged);
+  canvas.addEventListener('edit', (e) => {
+    $('editDone').hidden = !e.detail;
+    if (e.detail) toast('Enter で改行、「完了」か Ctrl+Enter で入力を終わります', { duration: 2500 });
+  });
+  // 押した瞬間に文字の入力欄からフォーカスが外れないようにして、確実に入力を終える
+  $('editDone').addEventListener('pointerdown', (e) => e.preventDefault());
+  $('editDone').addEventListener('click', () => canvas.finishEdit());
   canvas.addEventListener('ink-history', (e) => pushHistory({ ink: e.detail }));
   canvas.addEventListener('text-edited', (e) => onTextFixed(e.detail.k, e.detail.id, e.detail.after));
   // 消しゴムで消した手書きとノード・線は、1回の操作として元に戻す

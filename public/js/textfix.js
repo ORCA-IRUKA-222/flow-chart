@@ -103,6 +103,8 @@ export function chooseCandidate(cands, { vocab = new Set(), corrections = {}, na
   let best = 0;
   let bestScore = -Infinity;
   list.forEach((c, rank) => {
+    // 字数が違う候補は選ばない（「データを」より短い「データ」が辞書にあっても、最後の字を消さない）
+    if (!sameLen[rank]) return;
     let score = -rank * 0.6;
     if (nat && nat[rank] !== null) score -= (nat[rank] - bestNat) / 700;
     if (vocab.has(c)) score += 5;

@@ -44,8 +44,13 @@ async function recognizeNative(rec, line) {
  */
 export function toInk(line, k = 1) {
   const box = bboxOf(line.flat());
-  // 「一」のような平たい行でも極端に拡大しないよう、幅も目安に使う
-  const ref = Math.max(box.h, box.w * 0.25, 1e-6);
+  // 字の大きさの目安: 行の高さ。「一」のような平たい行でも極端に拡大しないよう、線の大きさ（中央値）も使う。
+  // 行の幅は使わない（長い行ほど字を小さくしてしまうため）
+  const sizes = line.map((pts) => {
+    const b = bboxOf(pts);
+    return Math.max(b.w, b.h);
+  }).sort((a, b) => a - b);
+  const ref = Math.max(box.h, sizes[Math.floor(sizes.length / 2)] || 0, 1e-6);
   let scale = k;
   if (ref * scale < 50) scale = 50 / ref;
   if (ref * scale > 160) scale = 160 / ref;

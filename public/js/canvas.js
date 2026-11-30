@@ -408,6 +408,28 @@ export class Canvas extends EventTarget {
     return { w, h };
   }
 
+  /**
+   * 表示されているノードの文字が枠からはみ出していれば、収まるまで広げる（計算と実際の表示がずれたときの保険）。
+   * 履歴には積まない（直前の操作の一部として扱う）。
+   */
+  growToFit(ids) {
+    this.render();
+    const tx = this.doc.tx();
+    for (const id of ids) {
+      const n = this.doc.node(id);
+      const label = this.nodeEls.get(id)?.label;
+      if (!n || !label || this.editing?.id === id) continue;
+      const overH = label.scrollHeight - label.clientHeight;
+      const overW = label.scrollWidth - label.clientWidth;
+      if (overH <= 1 && overW <= 1) continue;
+      const ins = INSETS[n.shape] || INSETS.rect;
+      const w = overW > 1 ? Math.min(MAX_NODE_W, Math.ceil((n.w + overW / ins.rx) / (GRID * 2)) * GRID * 2) : n.w;
+      const h = Math.ceil((n.h + Math.max(0, overH) / ins.ry + 4) / GRID) * GRID;
+      tx.put('node', { id, x: snap(n.x + n.w / 2 - w / 2), w, h });
+    }
+    if (tx.size) tx.commit({ history: false });
+  }
+
   /** 文字が収まるようにノードを大きくする（小さくはしない） */
   fitSize(n, text) {
     const ins = INSETS[n.shape] || INSETS.rect;
@@ -451,7 +473,8 @@ export class Canvas extends EventTarget {
     sel.addRange(range);
     const onKey = (e) => {
       e.stopPropagation();
-      if ((e.key === 'Enter' && !e.shiftKey && !e.isComposing) || e.key === 'Escape') {
+      // Enter は改行（タブレットのキーボードでも改行できるように）。Ctrl / ⌘ + Enter か Esc で終わる
+      if ((e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) || e.key === 'Escape') {
         e.preventDefault();
         this.finishEdit();
       } else if (e.key === 'Tab' && k === 'node') {
@@ -486,6 +509,7 @@ export class Canvas extends EventTarget {
       if (item) {
         if (k === 'node' && text !== item.text) {
           this.doc.tx().put('node', { id, text, ...this.fitSize(item, text) }).commit();
+          this.growToFit([id]);
           this.emit('text-edited', { k, id, before: item.text, after: text });
         } else if (k === 'edge' && text !== item.label) {
           this.doc.tx().put('edge', { id, label: text }).commit();
@@ -777,7 +801,10 @@ export class Canvas extends EventTarget {
     const w = this.toWorld(p);
 
     switch (a.type) {
-      case 'ink':
+      case 'ink': {
+        // ペンを離した位置も線に含める（最後の画が短くならないように）
+        const lastPt = a.stroke.points[a.stroke.points.length - 1];
+        if (dist(lastPt, w) * this.view.k >= 0.5) a.stroke.points.push({ x: w.x, y: w.y, t: e.timeStamp || performance.now() });
         if (a.stroke.points.length === 1) {
           const q = a.stroke.points[0];
           a.stroke.points.push({ x: q.x + 0.5, y: q.y + 0.5, t: q.t + 1 });
@@ -789,6 +816,7 @@ export class Canvas extends EventTarget {
         this.emit('ink', this.ink.length);
         this.emit('ink-history', { type: 'add', stroke: a.stroke });
         break;
+      }
       case 'erase':
         this.finishErase(a);
         break;
