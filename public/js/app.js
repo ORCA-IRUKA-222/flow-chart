@@ -4,7 +4,7 @@ import { Canvas } from './canvas.js';
 import { Doc } from './doc.js';
 import { recognizeLines } from './handwriting.js';
 import { idbDel, idbGet, idbSet } from './idb.js';
-import { alignNodes, analyzeInk, splitLines, tidyBox, unifySizes } from './recognize.js';
+import { alignNodes, analyzeInk, splitLineIntoChunks, splitLines, tidyBox, unifySizes } from './recognize.js';
 import { chooseCandidate, wordsOf } from './textfix.js';
 import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts, segmentCost, weakChars } from './dictionary.js';
 import { convertKana } from './handwriting.js';
@@ -28,7 +28,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-5';
+export const APP_VERSION = '2026.11.30-6';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -513,10 +513,13 @@ async function runOCR(mode = 'all') {
       return [start, ls.length];
     });
     const ks = strokes.map((s) => s.k || 1).sort((a, b) => a - b);
+    // 長い行は数文字ずつに区切って読ませる（文字認識は1回に十数文字までしか読まず、後ろを捨てるため）
+    const chunksOf = lines.map((l) => splitLineIntoChunks(l));
+    const pieces = chunksOf.flat();
     let recog = { results: [], ok: true };
-    if (lines.length) {
+    if (pieces.length) {
       toast('文字を認識しています…', { duration: 0 });
-      recog = await recognizeLines(lines, { k: ks[Math.floor(ks.length / 2)], token: state.token, server: sync.apiServer });
+      recog = await recognizeLines(pieces, { k: ks[Math.floor(ks.length / 2)], token: state.token, server: sync.apiServer });
       hideToast();
     }
     if (doc.id !== boardId) return;
@@ -526,9 +529,30 @@ async function runOCR(mode = 'all') {
     const raw = dictSettings.rawOcr;
     const costs = raw ? null : await loadWordCosts();
     const weakness = makeWeakness(costs);
-    const googleOf = lines.map((_, li) => (recog.candidates?.[li]?.length ? recog.candidates[li] : [recog.results[li]]).filter(Boolean));
     const cost = makeCost(costs);
-    const chosen = googleOf.map((cands) => chooseCandidate(cands, { vocab, corrections, weakness, cost, raw }));
+    // かたまりごとに候補を選び、行としてつなげる
+    let pieceIndex = 0;
+    const partsOf = chunksOf.map((chunks) =>
+      chunks.map((ink) => {
+        const pi = pieceIndex++;
+        const google = (recog.candidates?.[pi]?.length ? recog.candidates[pi] : [recog.results[pi]]).filter(Boolean);
+        return { ink, google, choice: chooseCandidate(google, { vocab, corrections, weakness, cost, raw }) };
+      }),
+    );
+    const googleOf = partsOf.map((parts) => (parts.length === 1 ? parts[0].google : [parts.map((p) => p.google[0] || '').join('')]));
+    const chosen = partsOf.map((parts) => {
+      if (parts.length === 1) return parts[0].choice;
+      const read = parts.filter((p) => p.choice.text);
+      if (!read.length) return { text: null, candidates: [] };
+      const text = read.map((p) => p.choice.text).join('');
+      // 行の候補: 各かたまりの j 番目の候補をつなげたもの
+      const candidates = [text];
+      for (let j = 1; j < 6; j++) {
+        const c = read.map((p) => p.choice.candidates[j] ?? p.choice.text).join('');
+        if (!candidates.includes(c)) candidates.push(c);
+      }
+      return { text, candidates };
+    });
     // ひらがなを漢字に変換し（設定でオンのとき）、辞書の言葉に近ければ直す
     const lineChoice = raw ? chosen : await Promise.all(chosen.map((c) => refineLine(c, { vocab, costs, weakness })));
     if (doc.id !== boardId) return;
@@ -541,6 +565,7 @@ async function runOCR(mode = 'all') {
         final: lineChoice[start + l].text,
         strokes: lines[start + l].length,
         ink: lines[start + l],
+        parts: partsOf[start + l].map((p) => ({ google: p.google, chosen: p.choice.text, ink: p.ink })),
       }));
     });
     // 読み取ったままの文字（直したときに、どの読み間違いだったかを覚えるため）
@@ -591,9 +616,11 @@ async function runOCR(mode = 'all') {
       // 一部の行だけ読めなかったときは、その行の手書きを残す（黙って消さない）
       const [start, count] = spans[i];
       for (let l = 0; l < count; l++) {
-        if (lineChoice[start + l]?.text) continue;
+        // 行全体、または一部のかたまりが読めなかったら、その手書きを残す
+        const unread = lineChoice[start + l]?.text ? partsOf[start + l].filter((p) => !p.choice.text).flatMap((p) => p.ink) : lines[start + l];
+        if (!unread.length) continue;
         failedLines++;
-        for (const pts of lines[start + l]) {
+        for (const pts of unread) {
           const k = t.strokes.indexOf(pts);
           if (k >= 0) keepStrokes.add(t.idx[k]);
         }
@@ -839,9 +866,16 @@ function showOcrDetail(key) {
     out.push('このノードの読み取りの記録はありません（整形した直後、アプリを開いている間だけ見られます）。');
   } else {
     detail.forEach((d, i) => {
-      out.push(`■ ${i + 1}行目（手書きの線 ${d.strokes} 本）`);
-      out.push(`  Google の候補: ${d.google.length ? d.google.map((c) => `「${c}」`).join(' ') : '（読み取れず）'}`);
-      if (d.chosen !== (d.google[0] ?? null)) out.push(`  アプリが選んだ候補: 「${d.chosen ?? ''}」`);
+      out.push(`■ ${i + 1}行目（手書きの線 ${d.strokes} 本${d.parts?.length > 1 ? `・${d.parts.length} つに区切って読み取り` : ''}）`);
+      if (d.parts?.length > 1) {
+        d.parts.forEach((p, j) => {
+          out.push(`  [${j + 1}] Google の候補: ${p.google.length ? p.google.map((c) => `「${c}」`).join(' ') : '（読み取れず）'}`);
+          if (p.chosen !== (p.google[0] ?? null)) out.push(`      アプリが選んだ候補: 「${p.chosen ?? ''}」`);
+        });
+      } else {
+        out.push(`  Google の候補: ${d.google.length ? d.google.map((c) => `「${c}」`).join(' ') : '（読み取れず）'}`);
+      }
+      if (!(d.parts?.length > 1) && d.chosen !== (d.google[0] ?? null)) out.push(`  アプリが選んだ候補: 「${d.chosen ?? ''}」`);
       if (d.final !== d.chosen) out.push(`  変換・辞書で直した結果: 「${d.final ?? ''}」`);
       out.push(`  結果: 「${d.final ?? '（読み取れず）'}」`);
     });
@@ -852,7 +886,12 @@ function showOcrDetail(key) {
   // 行ごとに、文字認識に送った手書きを絵で見せる（最後の字まで送れているかを確かめるため）
   const box = $('ocrDetailInk');
   box.replaceChildren();
+  const images = [];
   (detail || []).forEach((d, i) => {
+    const parts = d.parts?.length > 1 ? d.parts : [{ ink: d.ink }];
+    parts.forEach((p, j) => images.push({ ink: p.ink, label: parts.length > 1 ? `${i + 1}行目 [${j + 1}] に送った手書き` : `${i + 1}行目に送った手書き` }));
+  });
+  images.forEach((d) => {
     if (!d.ink?.length) return;
     const pts = d.ink.flat();
     const minX = Math.min(...pts.map((q) => q.x));
@@ -873,7 +912,7 @@ function showOcrDetail(key) {
       path.setAttribute('stroke', `hsl(${Math.round(220 - (si / Math.max(1, d.ink.length - 1)) * 220)} 70% 45%)`);
       svgEl.append(path);
     });
-    box.append(el('div', { class: 'ocr-ink-label' }, `${i + 1}行目に送った手書き（線 ${d.ink.length} 本・書いた順に 青 → 赤）`), svgEl);
+    box.append(el('div', { class: 'ocr-ink-label' }, `${d.label}（線 ${d.ink.length} 本・書いた順に 青 → 赤）`), svgEl);
   });
   $('ocrDetailDialog').showModal();
 }

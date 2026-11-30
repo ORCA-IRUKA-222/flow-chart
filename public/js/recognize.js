@@ -479,3 +479,65 @@ export function unifySizes(nodes, ratio = 0.3) {
   }
   return out;
 }
+
+/**
+ * 長い1行を、数文字ずつのかたまりに区切る。
+ * 文字認識（Google の手書き入力）は1回に十数文字までしか読まず、それより後ろを捨ててしまうため。
+ *  - 字の高さを目安に、1かたまりが maxChars 文字ぶんの幅に収まるようにする
+ *  - 区切るのは字と字の間の隙間（どの線もかかっていない横位置）。候補の中でいちばん広い隙間を選ぶ
+ *  - 隙間がなければ、手書きがいちばん薄い横位置で区切る
+ * 各かたまりの線は書いた順のまま。
+ */
+export function splitLineIntoChunks(strokes, maxChars = 8) {
+  if (strokes.length <= 1) return [strokes];
+  const items = strokes.map((pts, order) => ({ pts, order, box: bboxOf(pts) }));
+  const all = bboxOf(strokes.flat());
+  const heights = items.map((it) => it.box.h).sort((a, b) => a - b);
+  // 字の高さ: 線の高さの上位（大きめ）と、行全体の高さの7割の大きい方
+  const charH = Math.max(heights[Math.floor(heights.length * 0.9)] || 1, all.h * 0.7, 1);
+  const maxW = charH * maxChars;
+  if (all.w <= maxW * 1.15) return [strokes];
+
+  // どの線もかかっていない横位置（隙間）を探す
+  const ivs = items.map((it) => [it.box.x, it.box.x + it.box.w]).sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let right = ivs[0][1];
+  for (const [l, r] of ivs.slice(1)) {
+    if (l > right) gaps.push({ at: (right + l) / 2, size: l - right });
+    right = Math.max(right, r);
+  }
+  // 手書きの点の横方向の濃さ（隙間がないときに使う）
+  const bin = Math.max(charH / 8, 1e-6);
+  const hist = new Array(Math.ceil(all.w / bin) + 1).fill(0);
+  for (const it of items) for (const p of it.pts) hist[Math.floor((p.x - all.x) / bin)]++;
+
+  const cuts = [];
+  let start = all.x;
+  while (all.x + all.w - start > maxW * 1.15) {
+    const lo = start + maxW * 0.5;
+    const hi = start + maxW;
+    const inRange = gaps.filter((g) => g.at > lo && g.at < hi);
+    let cut;
+    if (inRange.length) {
+      // 広い隙間ほど字と字の間らしい。同じくらいなら、目安の幅に近い方
+      cut = inRange.reduce((a, b) => (b.size > a.size * 1.2 || (b.size >= a.size * 0.8 && b.at > a.at) ? b : a)).at;
+    } else {
+      let best = -1;
+      for (let i = Math.floor((lo - all.x) / bin); i <= Math.floor((hi - all.x) / bin) && i < hist.length; i++) {
+        if (best < 0 || hist[i] < hist[best]) best = i;
+      }
+      cut = all.x + (best + 0.5) * bin;
+    }
+    cuts.push(cut);
+    start = cut;
+  }
+  const chunks = Array.from({ length: cuts.length + 1 }, () => []);
+  for (const it of items) {
+    const cx = it.box.x + it.box.w / 2;
+    let k = 0;
+    while (k < cuts.length && cx > cuts[k]) k++;
+    chunks[k].push(it);
+  }
+  const byWriting = (a, b) => (a.pts[0].t || 0) - (b.pts[0].t || 0) || a.order - b.order;
+  return chunks.filter((c) => c.length).map((c) => c.sort(byWriting).map((it) => it.pts));
+}

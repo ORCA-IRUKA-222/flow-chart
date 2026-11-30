@@ -117,3 +117,22 @@ test('英字の隣のカタカナ', () => {
   assert.equal(fixLookalikes('レベル'), 'レベル');
   assert.equal(fixLookalikes('Aレベル'), 'Aレベル'); // 後ろがカタカナなら「レ」のまま
 });
+
+test('長い1行は、字と字の間で数文字ずつに区切る', async () => {
+  const { splitLineIntoChunks } = await import('../public/js/recognize.js');
+  // 字の大きさ 24・字間 8 で 20文字（1字 = 3本の線）
+  const chars = Array.from({ length: 20 }, (_, i) => scribble(i * 32, 0, 24));
+  const strokes = chars.flat();
+  const chunks = splitLineIntoChunks(strokes, 8);
+  assert.ok(chunks.length >= 3, `chunks: ${chunks.length}`);
+  // 字の途中で切らない（どのかたまりも、線の数が3の倍数）
+  for (const c of chunks) assert.equal(c.length % 3, 0);
+  assert.equal(chunks.reduce((n, c) => n + c.length, 0), strokes.length);
+  // 各かたまりは8文字ぶんの幅以内
+  for (const c of chunks) {
+    const xs = c.flat().map((p) => p.x);
+    assert.ok(Math.max(...xs) - Math.min(...xs) <= 32 * 8 * 1.2);
+  }
+  // 短い行は区切らない
+  assert.equal(splitLineIntoChunks(chars.slice(0, 6).flat(), 8).length, 1);
+});
