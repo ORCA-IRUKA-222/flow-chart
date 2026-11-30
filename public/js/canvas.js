@@ -502,7 +502,7 @@ export class Canvas extends EventTarget {
     const host = k === 'node' ? this.nodeEls.get(id)?.label : this.labelEls.get(id);
     const item = this.doc.get(k, id);
     if (host) {
-      const text = host.innerText.replace(/\n$/, '').replace(/ /g, ' ');
+      const text = host.innerText.replace(/\u00a0/g, ' ').replace(/\s+$/, ''); // 最後の空行は消す
       host.contentEditable = 'false';
       host.classList.remove('editing');
       host.blur();
