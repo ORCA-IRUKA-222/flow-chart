@@ -54,6 +54,7 @@ export class Canvas extends EventTarget {
     this.tool = 'select'; // select | text | shape | eraser
     this.zoomLocked = false; // true の間は拡大率を変えない（ピンチは移動だけになる）
     this.searchHits = new Set(); // 検索に一致したノード（枠を目立たせる）
+    this.readOnly = false; // 閲覧のみ（移動・拡大縮小だけできる）
     this.lastPen = 'text';
     this.penButtons = 0;
     this.swapPenButtons = false;
@@ -615,6 +616,11 @@ export class Canvas extends EventTarget {
     const w = this.toWorld(p);
     const hit = this.hitTest(e);
     const base = { pid: e.pointerId, ptype: e.pointerType, sx: p.x, sy: p.y, wx: w.x, wy: w.y, hit, moved: false, shift: e.shiftKey || e.metaKey || e.ctrlKey };
+    // 閲覧のみ: どこを触っても画面の移動だけ
+    if (this.readOnly) {
+      this.action = { ...base, hit: { type: 'view' }, type: 'pan', view: { ...this.view } };
+      return;
+    }
 
     // ペン先が付いたときの動き（ペンを使ったことがあれば、指は画面の移動・拡大に使う）
     const fingerFree = e.pointerType === 'touch' && this.penSeen;
@@ -903,6 +909,7 @@ export class Canvas extends EventTarget {
   }
 
   handleTap(a, w) {
+    if (this.readOnly) return;
     const now = performance.now();
     const key = `${a.hit.type}:${a.hit.id || ''}`;
     const last = this.lastTap;
@@ -1389,7 +1396,7 @@ export class Canvas extends EventTarget {
     const h = this.handles;
     const busy = this.action && ['move', 'resize', 'pinch', 'pan', 'ink'].includes(this.action.type) && this.action.moved;
     const ids = new Set();
-    if (!busy && this.tool === 'select') {
+    if (!busy && this.tool === 'select' && !this.readOnly) {
       if (this.selNodes.size === 1) ids.add([...this.selNodes][0]);
       if (this.hoverNode && !this.action) ids.add(this.hoverNode);
       if (this.action?.type === 'connect') ids.add(this.action.from);
@@ -1436,7 +1443,7 @@ export class Canvas extends EventTarget {
 
   // ---------- キーボード ----------
   handleKey(e) {
-    if (this.editing) return false;
+    if (this.editing || this.readOnly) return false;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
     if (key === 'Delete' || key === 'Backspace') {

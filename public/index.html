@@ -22,6 +22,7 @@
         </div>
         <ul id="boardList" class="board-list"></ul>
         <div class="side-foot">
+          <button id="shareBtn" class="btn small" title="このボードの閲覧用リンクを作る（Notion に埋め込める）">共有</button>
           <button id="syncBtn" class="btn small" title="同期先を設定">同期の設定</button>
           <label class="pen-swap" title="スタイラスペンの2つのサイドボタンの役割を入れ替える">
             <input type="checkbox" id="penSwap" /> ペンのボタンを入れ替える
@@ -159,6 +160,17 @@
         <pre id="ocrDetailText" class="pen-test-log"></pre>
         <div class="dialog-actions">
           <button value="close" class="btn primary">閉じる</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="shareDialog">
+      <form method="dialog" id="shareForm">
+        <p class="dialog-title">ボードを共有（閲覧のみ）</p>
+        <div id="shareBody"></div>
+        <p id="shareError" class="dialog-error"></p>
+        <div class="dialog-actions">
+          <button value="close" class="btn">閉じる</button>
         </div>
       </form>
     </dialog>

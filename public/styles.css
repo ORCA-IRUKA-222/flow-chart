@@ -38,7 +38,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #15181e;
     --canvas: #1a1d24;
     --dot: #343944;
@@ -70,6 +70,40 @@
     --c-gray-stroke: #9aa3b2;
     color-scheme: dark;
   }
+}
+
+/* ?theme=dark で、端末の設定に関係なく暗い表示にする（閲覧用ページ） */
+:root[data-theme='dark'] {
+  --bg: #15181e;
+  --canvas: #1a1d24;
+  --dot: #343944;
+  --panel: #20242c;
+  --border: #323844;
+  --text: #e6e9ef;
+  --muted: #9aa3b2;
+  --accent: #6d93f5;
+  --accent-soft: #263457;
+  --danger: #ef6f6f;
+  --node-fill: #242934;
+  --node-stroke: #c6ccd8;
+  --edge: #aab2c2;
+  --ink: #7fa3ff;
+  --ink-text: #eef1f6;
+  --ink-shape: #7fa3ff;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.3);
+  --c-blue-fill: #1f2d4d;
+  --c-blue-stroke: #7aa0f7;
+  --c-green-fill: #1c3526;
+  --c-green-stroke: #6cc58c;
+  --c-yellow-fill: #3a3218;
+  --c-yellow-stroke: #e1bf50;
+  --c-red-fill: #3e2124;
+  --c-red-stroke: #f08585;
+  --c-purple-fill: #2f2445;
+  --c-purple-stroke: #b493f0;
+  --c-gray-fill: #2b2f38;
+  --c-gray-stroke: #9aa3b2;
+  color-scheme: dark;
 }
 
 @media (pointer: coarse) {
@@ -1534,4 +1568,91 @@ dialog {
     width: auto;
     top: calc(var(--topbar-h) * 2 + env(safe-area-inset-top) + 8px);
   }
+}
+
+/* 閲覧用ページ（view.html） */
+body.viewer #viewerApp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  height: 100dvh;
+}
+
+.viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.viewer-title {
+  font-weight: 600;
+  font-size: 15px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-status {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+body.viewer .viewport {
+  cursor: grab;
+}
+
+body.viewer .node,
+body.viewer .edge .hit,
+body.viewer .edge-label {
+  cursor: inherit;
+}
+
+.viewer-message {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 14px;
+  box-shadow: var(--shadow);
+  max-width: calc(100% - 32px);
+  text-align: center;
+}
+
+.viewer-message[hidden] {
+  display: none;
+}
+
+/* 共有ダイアログ */
+.share-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+  flex-wrap: wrap;
+}
+
+.share-link {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 14px;
+}
+
+.share-steps {
+  padding-left: 20px;
 }

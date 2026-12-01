@@ -10,6 +10,7 @@ import { BUILTIN_WORDS, buildWordList, correctLine, hiraganaRuns, parseWordCosts
 import { convertKana } from './handwriting.js';
 import { Sync } from './sync.js';
 import { GitHubSync, checkRepo, markForUpload } from './github-sync.js';
+import { ShareManager, viewUrl } from './share.js';
 import {
   getSyncConfig,
   githubApi,
@@ -28,7 +29,7 @@ import { debounce, el, hideToast, toast, uid } from './util.js';
 const $ = (id) => document.getElementById(id);
 
 // アプリを更新したら、sw.js の CACHE と一緒に変える
-export const APP_VERSION = '2026.11.30-7';
+export const APP_VERSION = '2026.12.01-1';
 
 const clientId = (() => {
   let id = localStorage.getItem('fc:client');
@@ -106,13 +107,15 @@ function renderBoardList() {
         el(
           'span',
           { class: 'b-actions' },
+          el('button', { class: 'icon-btn mini', title: '共有（閲覧用リンク）', 'aria-label': '共有', 'data-act': 'share' }, icon('M15 8a3 3 0 100-6 3 3 0 000 6zM6 15a3 3 0 100-6 3 3 0 000 6zM15 22a3 3 0 100-6 3 3 0 000 6zM8.6 13.5l3.8 2.2M12.4 7.3L8.6 9.5')),
           el('button', { class: 'icon-btn mini', title: '名前を変更', 'aria-label': '名前を変更', 'data-act': 'rename' }, icon('M4 20h4L19 9l-4-4L4 16zM13 7l4 4')),
           el('button', { class: 'icon-btn mini', title: '削除', 'aria-label': '削除', 'data-act': 'delete' }, icon('M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3')),
         ),
       );
       li.addEventListener('click', (e) => {
         const act = e.target.closest('[data-act]')?.dataset.act;
-        if (act === 'rename') renameBoard(b.id);
+        if (act === 'share') openShareDialog(b.id);
+        else if (act === 'rename') renameBoard(b.id);
         else if (act === 'delete') deleteBoard(b.id);
         else {
           openBoard(b.id);
@@ -169,6 +172,7 @@ async function renameBoard(id) {
 
 function applyRename(id, name) {
   sync.rename(id, name);
+  if (id === state.currentId && shareManager?.get(id)) setTimeout(updateShareSoon, 0);
   const b = state.boards.find((x) => x.id === id);
   if (b) b.name = name;
   if (id === state.currentId) {
@@ -1513,6 +1517,11 @@ function bindUI() {
   bindPenTest();
   bindDictDialog();
   bindSearch();
+  $('shareBtn').addEventListener('click', () => openShareDialog());
+  // 共有しているボードが変わったら、共有の内容も更新する
+  doc.addEventListener('change', (e) => {
+    if (!e.detail.reset && e.detail.ops?.length && shareManager?.get(doc.id)) updateShareSoon();
+  });
   // 単語リストは、手が空いたときに先に読み込んでおく（整形を速くするため）
   setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(() => loadWordCosts()) : loadWordCosts()), 3000);
   $('penSwap').checked = localStorage.getItem('fc:penSwap') === '1';
@@ -1540,6 +1549,135 @@ function bindUI() {
 }
 
 const saveViewSoon = debounce(saveView, 400);
+
+// ---------- 共有（閲覧のみ） ----------
+let shareManager = null;
+
+function getShareManager() {
+  const cfg = getSyncConfig();
+  if (cfg?.mode !== 'github' || !cfg.repo || !githubToken()) return null;
+  if (!shareManager || shareManager.repo !== cfg.repo) shareManager = new ShareManager({ repo: cfg.repo, token: githubToken(), api: githubApi() });
+  return shareManager;
+}
+
+const SHARE_ERRORS = {
+  permission:
+    'GitHub のトークンに Gist の権限がありません。GitHub の Settings → Developer settings → Fine-grained tokens で、このアプリのトークンを選んで「Edit」→ Permissions の「Add permissions」→「Account」で Gists を「Read and write」にして保存してください（トークンの入れ直しは不要です）。',
+  network: 'GitHub に接続できません。インターネット接続を確かめてください。',
+  notfound: '共有の記録が見つかりません。',
+  other: 'GitHub でエラーが起きました。少し待ってからもう一度試してください。',
+};
+
+async function openShareDialog(boardId = state.currentId) {
+  if (boardId !== state.currentId) await openBoard(boardId);
+  $('shareError').textContent = '';
+  $('shareDialog').showModal();
+  await renderShareBody();
+}
+
+async function renderShareBody() {
+  const body = $('shareBody');
+  const m = getShareManager();
+  if (!m) {
+    body.replaceChildren(
+      el('p', { class: 'dialog-text' }, '共有するには、ボードを GitHub に保存する設定が必要です（☰ →「同期の設定」→「GitHub に保存」）。'),
+      el('button', { type: 'button', class: 'btn', onclick: () => ($('shareDialog').close(), openSyncDialog()) }, '同期の設定を開く'),
+    );
+    return;
+  }
+  body.replaceChildren(el('p', { class: 'dialog-text' }, '確認しています…'));
+  try {
+    if (!m.loaded) await m.load();
+  } catch (err) {
+    body.replaceChildren();
+    $('shareError').textContent = SHARE_ERRORS[err.reason] || SHARE_ERRORS.other;
+    return;
+  }
+  const entry = m.get(doc.id);
+  const name = boardName(doc.id);
+  if (!entry) {
+    body.replaceChildren(
+      el('p', { class: 'dialog-text' }, `「${name}」の閲覧用リンクを作ります。リンクを知っている人は誰でも、このボードの図と文字を見られます（編集はできません）。`),
+      el('p', { class: 'dialog-note' }, 'ボードの内容（ノード・線・文字だけ）を、GitHub の「シークレット Gist」（一覧や検索に出ない場所）に書き出します。トークンなどの情報は含めません。編集するたびに数秒で更新されます。'),
+      el('p', { class: 'dialog-note' }, '編集もできるリンクは、まだ使えません（トークンを隠しておく中継サーバーが必要なため）。'),
+      el('button', { type: 'button', class: 'btn primary', onclick: createShare }, '閲覧用リンクを作る'),
+    );
+    return;
+  }
+  const url = viewUrl(entry.gistId);
+  const linkInput = el('input', { class: 'share-link', readonly: true, value: url, 'aria-label': '閲覧用リンク' });
+  linkInput.addEventListener('focus', () => linkInput.select());
+  const when = entry.updatedAt ? new Date(entry.updatedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  body.replaceChildren(
+    el('p', { class: 'dialog-text' }, `「${name}」は閲覧用リンクで共有しています（閲覧のみ）。`),
+    el('div', { class: 'share-row' }, linkInput, el('button', { type: 'button', class: 'btn primary', onclick: () => copyText(url) }, 'コピー')),
+    el(
+      'ol',
+      { class: 'dialog-note share-steps' },
+      el('li', {}, 'Notion のページで「/embed」と入力し、「埋め込み」を選ぶ'),
+      el('li', {}, 'このリンクを貼り付けて「リンクを埋め込む」'),
+      el('li', {}, '枠の大きさは、Notion 上で角をドラッグして調整できます'),
+    ),
+    el('p', { class: 'dialog-note' }, `Notion の暗い表示に合わせるときは、リンクの最後に「&theme=dark」を付けてください。${when ? ` 最終更新: ${when}` : ''}`),
+    el(
+      'div',
+      { class: 'share-row' },
+      el('button', { type: 'button', class: 'btn', onclick: () => updateShareNow(true) }, '今すぐ最新にする'),
+      el('button', { type: 'button', class: 'btn danger', onclick: stopShare }, '共有をやめる'),
+    ),
+  );
+}
+
+async function createShare() {
+  const m = getShareManager();
+  $('shareError').textContent = '';
+  try {
+    await m.create(doc.board);
+    toast('閲覧用リンクを作りました');
+  } catch (err) {
+    $('shareError').textContent = SHARE_ERRORS[err.reason] || SHARE_ERRORS.other;
+  }
+  await renderShareBody();
+}
+
+async function stopShare() {
+  if (!confirm('共有をやめますか？ 閲覧用リンクは使えなくなります（Notion に埋め込んだものも表示されなくなります）。')) return;
+  try {
+    await getShareManager().remove(doc.id);
+    toast('共有をやめました');
+  } catch (err) {
+    $('shareError').textContent = SHARE_ERRORS[err.reason] || SHARE_ERRORS.other;
+  }
+  await renderShareBody();
+}
+
+/** 共有しているボードが変わったら、共有の内容も更新する（数秒まとめて） */
+async function updateShareNow(manual = false) {
+  const m = getShareManager();
+  if (!m || !m.get(doc.id)) return;
+  try {
+    await m.update(doc.board);
+    if (manual) {
+      toast('共有の内容を最新にしました');
+      renderShareBody();
+    }
+  } catch (err) {
+    if (manual) $('shareError').textContent = SHARE_ERRORS[err.reason] || SHARE_ERRORS.other;
+  }
+}
+const updateShareSoon = debounce(() => updateShareNow(false), 4000);
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('リンクをコピーしました');
+  } catch {
+    const input = document.querySelector('.share-link');
+    input?.focus();
+    input?.select();
+    toast('リンクを選びました。長押し（または Ctrl+C）でコピーしてください');
+  }
+}
 
 // ---------- ノードの検索 ----------
 const search = { results: [], active: -1, token: 0 };
@@ -1863,6 +2001,8 @@ async function main() {
   else await createBoard('はじめてのボード');
 
   $('appVersion').textContent = `バージョン ${APP_VERSION}`;
+  // 共有の記録を読んでおく（共有しているボードを編集したら、共有の内容も更新するため）
+  setTimeout(() => getShareManager()?.load().catch(() => {}), 4000);
   if ('serviceWorker' in navigator && window.isSecureContext) {
     const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});

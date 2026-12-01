@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>フローチャート（閲覧）</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="viewer">
+    <div id="viewerApp">
+      <header class="viewer-head">
+        <span id="viewerTitle" class="viewer-title">読み込み中…</span>
+        <span id="viewerStatus" class="viewer-status">閲覧のみ</span>
+      </header>
+      <div id="viewport" aria-label="フローチャート（閲覧のみ）"></div>
+      <div class="floatbar" role="toolbar" aria-label="表示">
+        <button id="zoomOut" class="icon-btn" title="縮小" aria-label="縮小"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
+        <button id="zoomLabel" class="zoom-label" title="100% に戻す">100%</button>
+        <button id="zoomIn" class="icon-btn" title="拡大" aria-label="拡大"><svg viewBox="0 0 24 24"><path d="M6 12h12M12 6v12" /></svg></button>
+        <button id="fitBtn" class="icon-btn" title="全体を表示" aria-label="全体を表示"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg></button>
+      </div>
+      <div id="viewerMessage" class="viewer-message" hidden></div>
+    </div>
+    <script type="module" src="js/viewer.js"></script>
+  </body>
+</html>

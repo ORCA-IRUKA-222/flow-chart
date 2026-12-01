@@ -1,6 +1,6 @@
 // オフラインでもアプリを開けるようにするサービスワーカー（https または localhost のときだけ動く）
 // アプリを更新したら、js/app.js の APP_VERSION と一緒に変える
-const CACHE = 'flowchart-2026.11.30-7';
+const CACHE = 'flowchart-2026.12.01-1';
 // sw.js からの相対パス（PC のサーバーでも GitHub Pages のサブフォルダでも動くように）
 const SHELL = [
   './',
@@ -20,6 +20,9 @@ const SHELL = [
   'js/sync.js',
   'js/textfix.js',
   'js/dictionary.js',
+  'js/share.js',
+  'js/viewer.js',
+  'view.html',
   'dict/words.txt',
   'js/util.js',
   'shared/ops.js',

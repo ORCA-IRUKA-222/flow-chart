@@ -5,14 +5,16 @@ import { createHash } from 'node:crypto';
 
 const sha1 = (s) => createHash('sha1').update(s).digest('hex');
 
-export async function startFakeGitHub({ token = 'good-token', repo = 'owner/data', isPrivate = true, port = 0 } = {}) {
+export async function startFakeGitHub({ token = 'good-token', repo = 'owner/data', isPrivate = true, port = 0, gistsForbidden = false } = {}) {
   const files = new Map(); // path -> { text, sha }
   const commits = [];
+  const gists = new Map(); // id -> { files: { name: content }, public, etag }
+  let gistSeq = 0;
   const server = http.createServer(async (req, res) => {
     const cors = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-None-Match, Accept',
-      'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
       'Access-Control-Expose-Headers': 'ETag',
     };
     const send = (status, body, headers = {}) => {
@@ -21,8 +23,51 @@ export async function startFakeGitHub({ token = 'good-token', repo = 'owner/data
       res.end(data);
     };
     if (req.method === 'OPTIONS') return send(204);
-    if (req.headers.authorization !== `Bearer ${token}`) return send(401, { message: 'Bad credentials' });
     const url = new URL(req.url, 'http://x');
+    // Gist（シークレット Gist は、ID を知っていればトークンなしで読める）
+    const gm = url.pathname.match(/^\/gists(?:\/([A-Za-z0-9]+))?$/);
+    if (gm) {
+      const readBody = async () => {
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        return JSON.parse(Buffer.concat(chunks).toString() || '{}');
+      };
+      const view = (id, g) => ({
+        id,
+        public: g.public,
+        owner: { login: 'owner' },
+        files: Object.fromEntries(Object.entries(g.files).map(([name, content]) => [name, { filename: name, content, truncated: false, raw_url: `${url.origin}/raw/${id}/${name}` }])),
+      });
+      if (req.method === 'GET' && gm[1]) {
+        const g = gists.get(gm[1]);
+        if (!g) return send(404, { message: 'Not Found' });
+        if (req.headers['if-none-match'] === g.etag) return send(304, undefined, { ETag: g.etag });
+        return send(200, view(gm[1], g), { ETag: g.etag });
+      }
+      if (req.headers.authorization !== `Bearer ${token}`) return send(401, { message: 'Bad credentials' });
+      if (gistsForbidden) return send(403, { message: 'Resource not accessible by personal access token' });
+      if (req.method === 'POST' && !gm[1]) {
+        const body = await readBody();
+        const id = `gist${++gistSeq}abc`;
+        const g = { public: Boolean(body.public), files: Object.fromEntries(Object.entries(body.files).map(([n, f]) => [n, f.content])), etag: `"${sha1(id + Date.now())}"` };
+        gists.set(id, g);
+        return send(201, view(id, g));
+      }
+      const g = gists.get(gm[1]);
+      if (!g) return send(404, { message: 'Not Found' });
+      if (req.method === 'PATCH') {
+        const body = await readBody();
+        for (const [n, f] of Object.entries(body.files || {})) g.files[n] = f.content;
+        g.etag = `"${sha1(gm[1] + Date.now() + Math.random())}"`;
+        return send(200, view(gm[1], g));
+      }
+      if (req.method === 'DELETE') {
+        gists.delete(gm[1]);
+        return send(204);
+      }
+      return send(405, { message: 'method' });
+    }
+    if (req.headers.authorization !== `Bearer ${token}`) return send(401, { message: 'Bad credentials' });
     const base = `/repos/${repo}`;
     if (url.pathname === base) return send(200, { full_name: repo, private: isPrivate, permissions: { push: true } });
     if (!url.pathname.startsWith(`${base}/contents/`)) return send(404, { message: 'Not Found' });
@@ -77,6 +122,7 @@ export async function startFakeGitHub({ token = 'good-token', repo = 'owner/data
     api: `http://127.0.0.1:${server.address().port}`,
     files,
     commits,
+    gists,
     /** 他の端末が書き込んだことにする */
     write(path, data) {
       const text = JSON.stringify(data);
